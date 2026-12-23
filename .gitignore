@@ -1,0 +1,20 @@
+# Lingkungan & artefak runtime
+.venv/
+__pycache__/
+*.pyc
+
+# Data yang tumbuh tiap detik (riwayat, log, tangkapan layar)
+logs/
+preview/
+
+# Biner pihak ketiga (unduh sendiri, lihat README)
+LibreHardwareMonitor/
+lhm.zip
+
+# Arsip versi lama
+dashboard.v1-backup.html
+dashboard.v3-backup.html
+
+# Windows
+Thumbs.db
+desktop.ini
