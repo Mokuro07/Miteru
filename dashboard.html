@@ -1,0 +1,3283 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0b0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Monitor Suhu Laptop</title>
+<style>
+/* ============================================================
+   Monitor Suhu Laptop - UI untuk layar HP
+
+   Tata letak: padat & sedikit gulir.
+   Angka utama pakai cincin (ring) supaya terbaca sekilas;
+   banyak core digabung jadi satu grid kecil, bukan daftar panjang.
+
+   WARNA = TINGKAT SUHU (bukan hiasan):
+     biru   optimal   di bawah batas
+     kuning hangat    mendekati batas
+     oranye panas     di batas kerja / mulai throttle
+     merah  kritis    batas maksimum pabrikan
+   Batas asli tiap sensor dikirim server (lihat config.json -> bands).
+
+   Tidak ada perubahan pada logika pembacaan data: semua id elemen
+   dan alur render tetap sama, hanya tampilannya yang ditata ulang.
+   Font dari sistem (bukan CDN) supaya tetap benar tanpa internet.
+   ============================================================ */
+:root{
+  --bg:#0a0b0e;
+  --surface:#111318;
+  --surface-2:#161a21;
+  --line:rgba(255,255,255,.075);
+  --line-soft:rgba(255,255,255,.05);
+  --fg:#f7f8f8;
+  --fg-2:#c9d1dc;
+  --fg-3:#8b93a1;
+  --fg-4:#5f6875;
+  --accent:#7170ff;
+  --b-optimal:#38bdf8;
+  --b-warm:#f5a524;
+  --b-hot:#fb923c;
+  --b-crit:#ef4444;
+  --r:14px; --r-sm:9px; --pad:13px;
+  --sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI Variable Text','Segoe UI',system-ui,Roboto,sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,'SF Mono','Cascadia Mono','Segoe UI Mono',Menlo,Consolas,monospace;
+  --num:tabular-nums lining-nums;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+/* ---------- latar: gelap berlapis, bukan hitam rata ----------
+   Tiga lapis:
+     1. gradasi dasar (navy gelap -> hitam) supaya ada arah cahaya
+     2. pendar warna di sudut atas, samar
+     3. tekstur titik halus + garis miring tipis supaya tidak "kosong"
+   Semua CSS murni, tidak perlu file/internet. */
+body{
+  margin:0 auto;color:var(--fg-2);
+  font-family:var(--sans);font-size:14px;line-height:1.45;
+  font-feature-settings:'cv01','ss03';
+  padding:0 11px 70px;max-width:880px;text-wrap:pretty;
+  overflow-x:hidden;
+  background-color:#0a0b0e;
+  background-image:
+    /* 1. gradasi dasar berarah */
+    linear-gradient(178deg,#141a29 0%,#0e1219 34%,#0a0b0e 68%,#08090c 100%);
+  background-attachment:fixed;
+  background-repeat:no-repeat;
+  min-height:100vh;
+}
+/* lapis 2: pendar warna di sudut + tekstur titik & garis */
+body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:
+    radial-gradient(52% 42% at 14% -4%, rgba(113,112,255,.20), transparent 68%),
+    radial-gradient(44% 38% at 92% 2%,  rgba(34,211,238,.14), transparent 70%),
+    radial-gradient(60% 40% at 50% 104%, rgba(139,92,246,.10), transparent 72%),
+    radial-gradient(rgba(255,255,255,.055) 1px, transparent 1px);
+  background-size:auto,auto,auto,22px 22px;
+  background-position:0 0,0 0,0 0,0 0;
+  background-repeat:no-repeat,no-repeat,no-repeat,repeat;
+}
+/* lapis 3: garis diagonal sangat tipis (kesan teknikal, seperti tekstur PCB) */
+body::after{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.5;
+  background-image:repeating-linear-gradient(
+    115deg,
+    rgba(255,255,255,.028) 0px,
+    rgba(255,255,255,.028) 1px,
+    transparent 1px,
+    transparent 7px
+  );
+  mask-image:linear-gradient(180deg,rgba(0,0,0,.9),rgba(0,0,0,.15) 42%,transparent 78%);
+  -webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.9),rgba(0,0,0,.15) 42%,transparent 78%);
+}
+header,section,footer,.alerts,.sheet{position:relative;z-index:1}
+body[data-density="compact"]{--pad:10px;font-size:13.2px}
+
+/* ---------- header ---------- */
+header{
+  position:sticky;top:0;z-index:20;margin:0 -11px;padding:11px 13px 10px;
+  background:linear-gradient(180deg,rgba(10,11,14,.96),rgba(10,11,14,.86));
+  backdrop-filter:saturate(150%) blur(16px);-webkit-backdrop-filter:saturate(150%) blur(16px);
+  border-bottom:1px solid var(--line-soft);
+}
+.hrow{display:flex;align-items:center;gap:10px}
+.avatar{
+  width:34px;height:34px;flex:none;border-radius:11px;display:grid;place-items:center;
+  background:linear-gradient(145deg,rgba(113,112,255,.28),rgba(34,211,238,.14));
+  border:1px solid rgba(113,112,255,.34);
+  font-size:13px;font-weight:590;color:#cfd2ff;letter-spacing:-.02em;
+}
+.host{min-width:0;flex:1}
+.host .name{font-size:14.5px;font-weight:590;color:var(--fg);letter-spacing:-.012em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.host .meta{font-size:11px;color:var(--fg-4);margin-top:1px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat{display:flex;align-items:center;gap:6px;flex:none;border:1px solid var(--line);
+  border-radius:999px;padding:5px 10px 5px 8px;font-size:11px;font-weight:510;
+  color:var(--fg-3);font-variant-numeric:var(--num);background:rgba(255,255,255,.02)}
+.led{width:6px;height:6px;border-radius:50%;background:var(--b-optimal);flex:none;
+  box-shadow:0 0 7px currentColor;color:var(--b-optimal)}
+.led.bad{background:var(--b-crit);color:var(--b-crit)}
+.led.pulse{animation:breathe 2.4s ease-in-out infinite}
+@keyframes breathe{0%,100%{opacity:1}50%{opacity:.3}}
+
+/* ---------- alert ---------- */
+.alerts{margin:11px 0 0;display:flex;flex-direction:column;gap:6px}
+.al{display:flex;align-items:baseline;gap:8px;padding:9px 11px;border-radius:var(--r-sm);
+  font-size:12.5px;font-weight:510;border:1px solid transparent;
+  animation:slidein .28s cubic-bezier(.22,1,.36,1)}
+@keyframes slidein{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.al .tag{font-family:var(--mono);font-size:9.5px;font-weight:500;letter-spacing:.06em;
+  text-transform:uppercase;padding:2px 5px;border-radius:4px;flex:none;background:rgba(0,0,0,.3)}
+.al .why{opacity:.8;font-weight:400;margin-left:auto;flex:none;font-variant-numeric:var(--num)}
+.al.warning{background:rgba(251,146,60,.1);border-color:rgba(251,146,60,.3);color:#fdba74}
+.al.critical{background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.34);color:#fca5a5}
+
+/* ---------- section ---------- */
+section{margin-top:17px}
+.shead{display:flex;align-items:baseline;gap:8px;margin:0 0 8px;padding:0 2px}
+.shead h2{margin:0;font-size:10.5px;font-weight:510;color:var(--fg-4);
+  text-transform:uppercase;letter-spacing:.09em}
+.shead .hint{margin-left:auto;font-size:10.5px;color:var(--fg-4);
+  font-variant-numeric:var(--num)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  overflow:hidden;box-shadow:0 1px 0 rgba(255,255,255,.03) inset,0 6px 18px -14px rgba(0,0,0,.9)}
+
+/* ---------- tile ringkasan (4 metrik) ---------- */
+.tiles{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.tile{
+  position:relative;padding:var(--pad);border-radius:var(--r);overflow:hidden;
+  background:linear-gradient(165deg,var(--surface-2),var(--surface) 62%);
+  border:1px solid var(--line);
+}
+.tile::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(70% 60% at 100% 0%,var(--glow,rgba(56,189,248,.10)),transparent 72%)}
+.tile .cap{display:flex;align-items:center;justify-content:space-between;gap:6px;
+  font-size:10px;font-weight:510;color:var(--fg-4);
+  text-transform:uppercase;letter-spacing:.08em}
+.tile .cap .id{font-family:var(--mono);font-size:9px;letter-spacing:.03em;opacity:.85}
+.tile .mid{display:flex;align-items:center;gap:10px;margin-top:8px}
+.tile .val{display:flex;align-items:baseline;font-size:31px;font-weight:590;line-height:1;
+  letter-spacing:-.035em;color:var(--fg);font-variant-numeric:var(--num);flex:1;min-width:0}
+.tile .val u{font-size:13px;font-weight:400;color:var(--fg-4);text-decoration:none;margin-left:2px}
+.tile .val.na{font-size:14px;color:var(--fg-4);letter-spacing:0;font-weight:510}
+/* cincin: busur sebanding nilai terhadap batas kritis */
+.ring{
+  --p:0; --c:var(--b-optimal);
+  width:46px;height:46px;flex:none;border-radius:50%;position:relative;
+  background:conic-gradient(var(--c) calc(var(--p)*1%), rgba(255,255,255,.07) 0);
+  display:grid;place-items:center;
+  transition:background .5s ease;
+}
+.ring::before{content:"";position:absolute;inset:4px;border-radius:50%;
+  background:linear-gradient(165deg,#12151b,#0d0f13)}
+.ring span{position:relative;font-family:var(--mono);font-size:10px;font-weight:500;
+  color:var(--fg-3);font-variant-numeric:var(--num)}
+.tile .state{margin-top:6px;font-size:10.5px;font-weight:510;letter-spacing:.03em;
+  text-transform:uppercase;color:var(--fg-4)}
+.tile .note{margin-top:3px;font-size:11px;color:var(--fg-4);
+  font-variant-numeric:var(--num);min-height:16px}
+.tile[data-lv="warm"]{--glow:rgba(245,165,36,.13)}
+.tile[data-lv="hot"]{--glow:rgba(251,146,60,.15)}
+.tile[data-lv="critical"]{--glow:rgba(239,68,68,.18)}
+.tile[data-lv="warm"] .val,.tile[data-lv="warm"] .state{color:var(--b-warm)}
+.tile[data-lv="warm"] .ring{--c:var(--b-warm)}
+.tile[data-lv="hot"] .val,.tile[data-lv="hot"] .state{color:var(--b-hot)}
+.tile[data-lv="hot"] .ring{--c:var(--b-hot)}
+.tile[data-lv="critical"] .val,.tile[data-lv="critical"] .state{color:var(--b-crit)}
+.tile[data-lv="critical"] .ring{--c:var(--b-crit)}
+.tile[data-lv="critical"]{animation:critpulse 2.2s ease-in-out infinite}
+@keyframes critpulse{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,0)}50%{box-shadow:0 0 0 2px rgba(239,68,68,.22)}}
+
+/* ---------- baris data ---------- */
+.rows{padding:2px 0}
+.row{display:flex;align-items:baseline;gap:10px;padding:8px var(--pad);
+  border-bottom:1px solid var(--line-soft);font-size:12.5px}
+.row:last-child{border-bottom:0}
+.row .k{color:var(--fg-4);flex:1;min-width:0}
+.row .v{color:var(--fg);font-weight:510;font-variant-numeric:var(--num);
+  white-space:nowrap;text-align:right}
+.row .v em{font-style:normal;color:var(--fg-4);font-weight:400}
+.v.hue-warm{color:var(--b-warm)!important}
+.v.hue-hot{color:var(--b-hot)!important}
+.v.hue-crit{color:var(--b-crit)!important}
+.v.mute{color:var(--fg-4)!important;font-weight:400}
+
+/* ---------- grid padat: core CPU + metrik kecil ---------- */
+.cgrid{display:grid;gap:6px;padding:11px}
+/* core CPU: 4 kolom di HP, otomatis melebar di layar besar */
+.cgrid.cores{grid-template-columns:repeat(auto-fill,minmax(72px,1fr))}
+.cell{
+  position:relative;border-radius:var(--r-sm);padding:7px 8px 8px;overflow:hidden;
+  background:linear-gradient(160deg,rgba(255,255,255,.045),rgba(255,255,255,.015));
+  border:1px solid var(--line-soft);
+}
+.cell .cn{display:flex;align-items:center;justify-content:space-between;gap:4px;
+  font-family:var(--mono);font-size:9px;color:var(--fg-4);letter-spacing:.02em}
+.cell .cn .badge{
+  width:12px;height:12px;flex:none;border-radius:3px;display:grid;place-items:center;
+  font-size:7.5px;font-weight:600;letter-spacing:0;
+  background:rgba(113,112,255,.16);color:#b9b8ff;border:1px solid rgba(113,112,255,.3);
+}
+.cell .ct{font-size:17px;font-weight:590;line-height:1.1;margin-top:2px;
+  color:var(--fg);font-variant-numeric:var(--num);letter-spacing:-.02em}
+.cell .ct u{font-size:9.5px;font-weight:400;color:var(--fg-4);text-decoration:none;margin-left:1px}
+.cell .cb{height:3px;border-radius:2px;background:rgba(255,255,255,.07);overflow:hidden;margin-top:5px}
+.cell .cb i{display:block;height:100%;border-radius:2px;background:var(--b-optimal);
+  transition:width .45s cubic-bezier(.22,1,.36,1),background .25s}
+.cell[data-lv="warm"] .cb i{background:var(--b-warm)}
+.cell[data-lv="hot"] .cb i{background:var(--b-hot)}
+.cell[data-lv="critical"] .cb i{background:var(--b-crit)}
+.cell[data-lv="warm"] .ct{color:var(--b-warm)}
+.cell[data-lv="hot"] .ct{color:var(--b-hot)}
+.cell[data-lv="critical"] .ct{color:var(--b-crit)}
+.cell .cl{font-family:var(--mono);font-size:8.5px;color:var(--fg-4);margin-top:3px;
+  font-variant-numeric:var(--num)}
+/* metrik ringkas (daya, clock, memori) dalam sel kecil */
+.cgrid.stats{grid-template-columns:repeat(auto-fill,minmax(84px,1fr));padding:11px}
+.stat2 .sk{font-size:9.5px;color:var(--fg-4);text-transform:uppercase;letter-spacing:.05em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat2 .sv{font-size:14px;font-weight:590;color:var(--fg);margin-top:3px;
+  font-variant-numeric:var(--num);letter-spacing:-.015em}
+.stat2 .sv u{font-size:9.5px;font-weight:400;color:var(--fg-4);text-decoration:none;margin-left:1px}
+.stat2 .sd{font-size:9.5px;color:var(--fg-4);margin-top:2px;
+  font-variant-numeric:var(--num);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- RAM per slot ---------- */
+.slots{display:grid;grid-template-columns:1fr;gap:8px}
+@media(min-width:520px){.slots{grid-template-columns:1fr 1fr}}
+.slot{position:relative;padding:var(--pad);border-radius:var(--r);overflow:hidden;
+  background:linear-gradient(165deg,var(--surface-2),var(--surface) 62%);
+  border:1px solid var(--line)}
+.slot::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(70% 60% at 100% 0%,var(--glow,rgba(56,189,248,.09)),transparent 72%)}
+.slot>*{position:relative}
+/* border kartu RAM tetap netral; status dibawa badge + angka */
+.slot[data-lv="warm"],.slot[data-lv="hot"],.slot[data-lv="critical"]{
+  border-color:var(--line);--glow:transparent;
+}
+.slot .top{display:flex;align-items:center;gap:8px}
+.slot .top .nm{font-size:12.5px;font-weight:590;color:var(--fg);letter-spacing:-.01em}
+.slot .top .cap{font-size:10px;color:var(--fg-4);font-variant-numeric:var(--num);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slot .top .lv{margin-left:auto;flex:none;font-family:var(--mono);font-size:9px;font-weight:500;
+  letter-spacing:.05em;text-transform:uppercase;color:var(--b-optimal);
+  border:1px solid rgba(56,189,248,.34);border-radius:999px;padding:2px 7px;
+  background:rgba(56,189,248,.08)}
+.slot[data-lv="warm"] .top .lv{color:var(--b-warm);border-color:rgba(245,165,36,.38);background:rgba(245,165,36,.09)}
+.slot[data-lv="hot"] .top .lv{color:var(--b-hot);border-color:rgba(251,146,60,.4);background:rgba(251,146,60,.1)}
+.slot[data-lv="critical"] .top .lv{color:var(--b-crit);border-color:rgba(239,68,68,.42);background:rgba(239,68,68,.11)}
+.slot .temps{display:flex;align-items:flex-end;gap:10px;margin-top:7px}
+.slot .temp{display:flex;align-items:baseline;font-size:30px;font-weight:590;line-height:1;
+  letter-spacing:-.035em;color:var(--b-optimal);font-variant-numeric:var(--num);flex:1}
+.slot[data-lv="warm"] .temp{color:var(--b-warm)}
+.slot[data-lv="hot"] .temp{color:var(--b-hot)}
+.slot[data-lv="critical"] .temp{color:var(--b-crit)}
+.slot .temp u{font-size:13px;font-weight:400;color:var(--fg-4);text-decoration:none;margin-left:2px}
+.slot .temp.skel{color:var(--fg-4);font-size:20px}
+.slot .spark{width:78px;height:26px;flex:none;opacity:.9}
+.slot .sub{font-size:10.5px;color:var(--fg-4);margin-top:5px;font-variant-numeric:var(--num)}
+.slot .track{margin-top:8px;height:5px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden}
+.slot .track i{display:block;height:100%;background:linear-gradient(90deg,var(--b-optimal),#22d3ee);
+  transition:width .5s cubic-bezier(.22,1,.36,1),background .3s}
+.slot[data-lv="warm"] .track i{background:linear-gradient(90deg,#38bdf8,var(--b-warm))}
+.slot[data-lv="hot"] .track i{background:linear-gradient(90deg,var(--b-warm),var(--b-hot))}
+.slot[data-lv="critical"] .track i{background:linear-gradient(90deg,var(--b-hot),var(--b-crit))}
+.marks{position:relative;height:11px;margin-top:2px}
+.marks .tick{position:absolute;top:0;width:1px;height:4px;background:var(--fg-4);opacity:.9}
+.marks .lb{position:absolute;top:3px;font-family:var(--mono);font-size:8px;color:var(--fg-4);
+  transform:translateX(-50%);white-space:nowrap}
+.slot .spec{margin-top:8px;padding-top:8px;border-top:1px solid var(--line-soft);
+  font-size:10.5px;color:var(--fg-4);font-variant-numeric:var(--num);line-height:1.5}
+.slot .spec b{color:var(--fg-3);font-weight:510}
+
+/* ---------- grafik ---------- */
+.chartwrap{padding:10px 10px 8px 10px}
+canvas{display:block;width:100%;height:168px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;padding:2px var(--pad) 11px;
+  font-size:10.5px;color:var(--fg-4)}
+.legend span{display:inline-flex;align-items:center;gap:5px;font-variant-numeric:var(--num)}
+.legend i{width:9px;height:2px;border-radius:2px;flex:none}
+.legend b{color:var(--fg-3);font-weight:510}
+.legend .sp{margin-left:auto}
+.zline{display:flex;align-items:center;gap:6px;padding:7px var(--pad) 0;
+  font-size:10px;color:var(--fg-4);border-top:1px solid var(--line-soft);margin-top:4px}
+.zline i{width:14px;height:0;border-top:1px dashed var(--b-hot);flex:none}
+
+/* ---------- accordion ---------- */
+details{border-top:1px solid var(--line-soft)}
+details > summary{list-style:none;cursor:pointer;padding:11px var(--pad);font-size:11.5px;
+  color:var(--fg-3);display:flex;align-items:center;gap:8px;font-weight:510;
+  min-height:42px}
+details > summary::-webkit-details-marker{display:none}
+details > summary .ic{width:16px;height:16px;flex:none;border-radius:5px;display:grid;
+  place-items:center;background:rgba(255,255,255,.05);border:1px solid var(--line-soft)}
+details > summary .cv{margin-left:auto;font-family:var(--mono);font-size:9px;color:var(--fg-4);
+  transition:transform .2s ease}
+details[open] > summary .cv{transform:rotate(90deg)}
+details > summary:hover{color:var(--fg)}
+details .body{padding:0 0 4px}
+
+/* ---------- proses ---------- */
+.proc{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:baseline;
+  padding:7px var(--pad);border-bottom:1px solid var(--line-soft);font-size:12px}
+.proc:last-child{border-bottom:0}
+.proc .nm{color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.proc .n1,.proc .n2{color:var(--fg-4);font-variant-numeric:var(--num);text-align:right;
+  font-family:var(--mono);font-size:10.5px;min-width:44px}
+.proc .n1.hi{color:var(--b-warm)}
+
+/* ---------- footer ---------- */
+footer{margin-top:20px;padding-top:13px;border-top:1px solid var(--line-soft);
+  font-size:10.5px;color:var(--fg-4);display:flex;flex-direction:column;gap:9px;
+  font-variant-numeric:var(--num)}
+footer .fl{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+footer button{font:inherit;font-size:10.5px;font-weight:510;color:var(--fg-3);
+  background:rgba(255,255,255,.035);border:1px solid var(--line);border-radius:var(--r-sm);
+  padding:7px 11px;cursor:pointer;min-height:34px;transition:background .15s,color .15s}
+footer button:hover{background:rgba(255,255,255,.07);color:var(--fg)}
+footer button:active{transform:translateY(1px)}
+footer button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+footer .sp{margin-left:auto}
+footer button.danger{color:#fca5a5;border-color:rgba(239,68,68,.34);
+  background:rgba(239,68,68,.09)}
+footer button.danger:hover{background:rgba(239,68,68,.17);color:#fecaca}
+
+/* ---------- lembar konfirmasi ---------- */
+.sheet{position:fixed;inset:0;z-index:60;display:none;align-items:flex-end;
+  justify-content:center;background:rgba(0,0,0,.72);backdrop-filter:blur(3px)}
+.sheet.open{display:flex}
+.sheet .card{width:100%;max-width:460px;max-height:92vh;overflow:auto;
+  background:#12141a;border:1px solid var(--line);border-radius:18px 18px 0 0;
+  padding:16px 16px 18px;box-shadow:0 -8px 40px -12px rgba(0,0,0,.9)}
+@media(min-width:520px){.sheet{align-items:center}.sheet .card{border-radius:16px}}
+.sheet h3{margin:0 0 5px;font-size:15px;font-weight:590;color:var(--fg)}
+.sheet .lead{font-size:12.5px;color:var(--fg-4);margin:0 0 13px}
+.sheet ul{margin:0 0 13px;padding-left:18px;font-size:12.5px;color:var(--fg-2);line-height:1.6}
+.sheet .opt{display:flex;gap:9px;align-items:flex-start;padding:10px 11px;
+  border:1px solid var(--line);border-radius:var(--r-sm);background:rgba(255,255,255,.03);
+  font-size:12.5px;color:var(--fg-2);margin-bottom:10px}
+.sheet .opt input{margin-top:2px;flex:none;width:16px;height:16px;accent-color:var(--b-crit)}
+.sheet .opt .d{font-size:11px;color:var(--fg-4);display:block;margin-top:2px}
+.sheet .acts{display:flex;gap:8px}
+.sheet .acts button{flex:1;padding:12px;border-radius:var(--r-sm);font:inherit;font-size:13px;
+  font-weight:510;cursor:pointer;border:1px solid var(--line);
+  background:rgba(255,255,255,.04);color:var(--fg-2);min-height:46px}
+.sheet .acts button.go{background:rgba(239,68,68,.17);border-color:rgba(239,68,68,.46);
+  color:#fecaca;font-weight:590}
+.sheet .acts button.go:hover{background:rgba(239,68,68,.25)}
+.sheet .acts button:disabled{opacity:.5;cursor:default}
+.sheet .note{font-size:11px;color:var(--fg-4);margin-top:11px;line-height:1.55}
+.sheet .note code,.donebox code{font-family:var(--mono);font-size:10.5px;
+  background:rgba(0,0,0,.35);padding:1px 4px;border-radius:3px}
+.donebox .big{font-size:15px;font-weight:590;color:var(--fg);margin-bottom:7px}
+.donebox p{font-size:12.5px;color:var(--fg-4);margin:0 0 9px;line-height:1.6}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ============================================================
+   SKIN "FLOWBOARD" — override visual saja.
+   Acuan: dashboard finance dark-obsidian, aksen oranye, kartu
+   radius 14, angka besar + satuan kecil beraksen, sparkline tipis.
+   Tidak menyentuh id, markup, atau JS apa pun.
+   ============================================================ */
+:root{
+  --bg:#0b0c0e;
+  --surface:#121316;
+  --surface-2:#16171b;
+  --line:#1f2228;
+  --line-soft:rgba(255,255,255,.045);
+  --fg:#ffffff;
+  --fg-2:#c9ced6;
+  --fg-3:#9ca3af;
+  --fg-4:#8b93a1;
+  --accent:#ff6b00;
+  --accent-soft:rgba(255,107,0,.12);
+  --accent-line:rgba(255,107,0,.34);
+  --r:14px; --r-sm:10px;
+}
+
+/* latar: obsidian rata + satu pendar hangat tipis (bukan hitam polos) */
+body{
+  background-color:#0b0c0e;
+  background-image:
+    radial-gradient(60% 34% at 78% -6%, rgba(255,107,0,.10), transparent 66%),
+    radial-gradient(48% 30% at 8% 0%, rgba(113,112,255,.07), transparent 70%);
+  background-attachment:fixed;
+  background-repeat:no-repeat;
+}
+body::before{background-image:none}
+body::after{opacity:.22}
+
+/* header: garis bawah tipis, tanpa blur berat */
+header{
+  background:rgba(11,12,14,.94);
+  border-bottom:1px solid var(--line);
+}
+.avatar{
+  background:linear-gradient(150deg,rgba(255,107,0,.26),rgba(255,107,0,.06));
+  border-color:var(--accent-line);
+  color:#ffb27a;
+}
+
+/* kartu: permukaan datar + border tipis, tanpa bayangan tebal */
+.card,.tile,.slot{
+  background:var(--surface);
+  border:1px solid var(--line);
+  box-shadow:none;
+}
+
+/* ---- tile ringkasan: label kecil, angka besar, satuan beraksen ---- */
+.tiles{gap:9px;grid-auto-rows:1fr}
+.tile{padding:13px 13px 11px}
+.tile::after{background:none}
+.tile .cap span:first-child{
+  font-size:10px;font-weight:600;letter-spacing:.075em;text-transform:uppercase;color:var(--fg-4);
+}
+.tile .cap .id{color:var(--fg-4);opacity:.9}
+.tile .mid{margin-top:6px;align-items:flex-start}
+.tile .val{font-size:30px;font-weight:700;letter-spacing:-.025em;color:var(--fg)}
+.tile .val u{
+  font-size:10px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;
+  color:var(--accent);margin-left:4px;
+}
+.tile .val.na{color:var(--fg-4)}
+.tile .state{margin-top:5px;font-size:10px;letter-spacing:.055em;color:var(--fg-4)}
+.tile .note{margin-top:2px;font-size:10.5px;color:var(--fg-4);line-height:1.35}
+
+/* cincin: tipis, tidak bersaing dengan angka */
+.ring{width:34px;height:34px;--t:2.5px}
+.ring::before{inset:3px;background:var(--surface)}
+.ring span{font-size:9px;color:var(--fg-3)}
+/* tile tanpa data: sembunyikan cincin supaya tidak tampak gagal render */
+.tile:has(.val.na) .ring{display:none}
+
+/* warna tetap = tingkat suhu (bukan hiasan) */
+.tile[data-lv="optimal"] .val{color:var(--fg)}
+.tile[data-lv="optimal"] .ring{--c:var(--accent)}
+.tile .ring{--c:var(--accent)}
+.tile[data-lv="warm"] .val{color:var(--b-warm)}
+.tile[data-lv="hot"] .val{color:var(--b-hot)}
+.tile[data-lv="critical"] .val{color:var(--b-crit)}
+.tile[data-lv="cool"] .val,.tile[data-lv="cool"] .state{color:var(--fg-3)}
+.tile[data-lv="cool"] .val u{color:var(--accent)}
+
+/* ---- kartu RAM per slot ---- */
+.slot{border-radius:var(--r)}
+.slot .top .nm{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--fg-3)}
+.slot .temp{font-size:30px;font-weight:700;letter-spacing:-.025em}
+.slot .temp u{font-size:10px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--accent)}
+.slot .top .lv{border-radius:999px;font-size:8.5px;letter-spacing:.06em;padding:2px 7px}
+.slot .track{height:4px;border-radius:2px;background:#1f2228}
+.slot .sub{font-size:10px;color:var(--fg-4);letter-spacing:.01em}
+.slot .spec{font-size:10px;color:var(--fg-4)}
+
+/* ---- grafik: kartu bersih, sumbu punya gutter ---- */
+.chartwrap{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.chartwrap canvas{display:block;width:100%}
+.legend{font-size:10px;color:var(--fg-4);gap:12px}
+.legend i{width:8px;height:2px;border-radius:1px}
+.legend b{color:var(--fg-3);font-weight:600;font-variant-numeric:var(--num)}
+.shead h2{font-size:11px;font-weight:600;letter-spacing:.075em;text-transform:uppercase;color:var(--fg-3)}
+.shead .hint{font-size:10px;color:var(--fg-4)}
+.zline{font-size:9.5px;color:var(--fg-4)}
+
+/* ---- sel metrik: label kecil, angka tegas, ritme lega ---- */
+.cell{background:var(--surface-2);border:1px solid var(--line);border-radius:10px}
+.cell .cn{font-size:9px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--fg-4)}
+.cell .ct{font-size:16px;font-weight:700;letter-spacing:-.02em}
+.cell .ct u{font-size:9px;font-weight:600;color:var(--accent)}
+.cell .cl{font-size:8.5px;color:var(--fg-4)}
+.cgrid.cores{gap:7px}
+.cgrid.stats{gap:8px}
+
+/* ---- alert: garis kiri beraksen, bukan kotak penuh warna ---- */
+.alerts .alert,.alert{border-radius:10px;border-left-width:3px}
+
+/* ---- tombol: aksi utama oranye ---- */
+footer button{
+  border-radius:9px;border:1px solid var(--line);background:var(--surface-2);
+  color:var(--fg-3);font-size:10.5px;font-weight:600;letter-spacing:.02em;
+  transition:border-color .18s,color .18s,background .18s;
+}
+footer button:hover{border-color:var(--accent-line);color:var(--fg)}
+footer button#btnRefresh{
+  background:var(--accent);border-color:var(--accent);color:#0b0c0e;
+}
+footer button#btnRefresh:hover{background:#ff8124;border-color:#ff8124;color:#0b0c0e}
+footer button.danger{
+  color:#fca5a5;border-color:rgba(239,68,68,.34);background:rgba(239,68,68,.08);
+}
+footer button.danger:hover{background:rgba(239,68,68,.16);color:#fecaca}
+footer{color:var(--fg-4);border-top:1px solid var(--line)}
+
+/* ============================================================
+   BENTUK FLOWBOARD — greeting, delta chip, donut, insight, bottom nav
+   ============================================================ */
+.greet{color:var(--fg);font-weight:700}
+.greet + #hName{color:var(--fg)}
+
+/* delta chip di dalam tile */
+.tile .mid{gap:6px}
+.dl{
+  flex:none;align-self:flex-start;margin-top:3px;
+  font-family:var(--mono);font-size:8.5px;font-weight:600;letter-spacing:.02em;
+  padding:2px 6px;border-radius:999px;white-space:nowrap;
+  background:rgba(255,255,255,.05);color:var(--fg-4);
+}
+.dl.up{background:rgba(34,197,94,.13);color:#4ade80}
+.dl.down{background:rgba(239,68,68,.13);color:#f87171}
+
+/* donut + legend */
+.dnwrap{display:flex;align-items:center;gap:10px;padding:12px}
+.dnwrap canvas{width:104px;height:104px;flex:none}
+.dnleg{flex:1;min-width:0;display:grid;gap:9px}
+.dnrow{display:grid;grid-template-columns:8px 1fr auto;align-items:center;gap:7px}
+.dnrow i{width:7px;height:7px;border-radius:50%;display:block}
+.dnrow .nm{font-size:10.5px;color:var(--fg-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dnrow .pc{font-family:var(--mono);font-size:10px;font-weight:600;color:var(--fg-3)}
+.dnrow .bar{grid-column:1/-1;height:2px;border-radius:1px;background:#1f2228;margin-top:-4px}
+.dnrow .bar i{height:2px;border-radius:1px;width:100%}
+
+/* insight card */
+.ins{display:flex;gap:11px;align-items:flex-start;padding:13px;border-radius:14px;
+  background:#141009;border:1px solid #3a2a12;position:relative}
+.ins::before{content:"";position:absolute;left:13px;top:13px;bottom:13px;width:3px;
+  border-radius:2px;background:var(--accent)}
+.ins .tx{padding-left:11px;min-width:0;flex:1}
+.ins .t{font-size:11.5px;font-weight:600;color:var(--fg);margin-bottom:4px}
+.ins .b{font-size:10px;color:var(--fg-3);line-height:1.5}
+.ins button{
+  flex:none;align-self:flex-end;border:0;border-radius:7px;padding:7px 10px;
+  background:var(--accent);color:#0b0c0e;font:inherit;font-size:10px;font-weight:700;
+  letter-spacing:.01em;cursor:pointer;
+}
+
+/* bottom nav — translasi sidebar */
+.bnav{
+  position:fixed;left:0;right:0;bottom:0;z-index:30;
+  display:grid;grid-template-columns:repeat(4,1fr);
+  background:rgba(14,15,18,.97);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+  border-top:1px solid var(--line);
+  padding-bottom:env(safe-area-inset-bottom,0);
+}
+.bnav a{
+  display:flex;flex-direction:column;align-items:center;gap:5px;
+  padding:9px 0 10px;text-decoration:none;position:relative;
+  font-size:9px;font-weight:600;letter-spacing:.02em;color:#5a6170;
+  -webkit-tap-highlight-color:transparent;
+}
+.bnav a i{width:17px;height:17px;border-radius:5px;background:#22262e;display:block;
+  transition:background .18s}
+.bnav a.on{color:var(--accent)}
+.bnav a.on i{background:rgba(255,107,0,.28)}
+.bnav a.on::before{content:"";position:absolute;top:0;width:20px;height:2px;
+  border-radius:1px;background:var(--accent)}
+body{padding-bottom:20px}
+
+/* ============================================================
+   SIDEBAR + NOTIFIKASI (revisi)
+   ============================================================ */
+.iconbtn{
+  width:34px;height:34px;flex:none;border-radius:10px;padding:0;cursor:pointer;
+  border:1px solid var(--line);background:rgba(255,255,255,.02);
+  display:grid;place-items:center;position:relative;color:var(--fg-3);
+}
+.iconbtn:hover{border-color:#3a3f48;color:var(--fg)}
+.iconbtn svg{display:block}
+
+/* --- drawer --- */
+.scrim{
+  position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.62);
+  opacity:0;pointer-events:none;transition:opacity .22s;
+}
+.scrim.on{opacity:1;pointer-events:auto}
+.side{
+  position:fixed;top:0;left:0;bottom:0;width:248px;z-index:41;
+  background:#0e0f12;border-right:1px solid var(--line);
+  display:flex;flex-direction:column;padding:16px 0 14px;
+  transform:translateX(-102%);transition:transform .26s cubic-bezier(.22,1,.36,1);
+}
+.side.on{transform:none}
+.side .brand{display:flex;align-items:center;gap:10px;padding:0 16px 16px;
+  border-bottom:1px solid var(--line);margin-bottom:12px}
+.side .brand b{font-size:13px;font-weight:700;color:var(--fg);letter-spacing:-.01em;
+  display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:168px}
+.side .brand span{display:block;font-size:10px;color:var(--fg-4);margin-top:1px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:168px}
+.side nav{display:flex;flex-direction:column;gap:2px;padding:0 8px}
+.side nav a{
+  display:flex;align-items:center;gap:11px;padding:10px 10px;border-radius:9px;
+  text-decoration:none;color:var(--fg-3);font-size:12.5px;font-weight:500;
+  -webkit-tap-highlight-color:transparent;transition:background .16s,color .16s;
+}
+.side nav a svg{flex:none;opacity:.85}
+.side nav a:hover{background:rgba(255,255,255,.04);color:var(--fg-2)}
+.side nav a.on{background:rgba(255,107,0,.13);color:var(--accent)}
+.side nav a.on svg{opacity:1}
+.side .foot{margin-top:auto;padding:12px 16px 0;border-top:1px solid var(--line);
+  font-size:9.5px;color:var(--fg-4);line-height:1.5}
+
+/* --- panel notifikasi --- */
+.bellbadge{
+  position:absolute;top:-5px;right:-5px;min-width:15px;height:15px;padding:0 3px;
+  border-radius:999px;background:var(--b-crit);color:#fff;
+  font-size:8.5px;font-weight:700;line-height:15px;text-align:center;
+  font-variant-numeric:var(--num);
+}
+.bellbadge[hidden]{display:none}
+.bellpanel{
+  position:fixed;top:60px;right:11px;z-index:45;
+  width:min(330px,calc(100vw - 22px));
+  background:#121316;border:1px solid var(--line);border-radius:14px;
+  box-shadow:0 20px 44px rgba(0,0,0,.6);
+  opacity:0;transform:scale(.97) translateY(-6px);pointer-events:none;
+  transition:opacity .17s ease,transform .17s ease;
+  max-height:62vh;overflow-y:auto;overscroll-behavior:contain;
+}
+.bellpanel.on{opacity:1;transform:none;pointer-events:auto}
+.bellhead{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:11px 13px;border-bottom:1px solid var(--line);
+  position:sticky;top:0;background:#121316;border-radius:14px 14px 0 0;z-index:1;
+}
+.bellhead b{font-size:11.5px;font-weight:700;color:var(--fg)}
+.bellhead .clr{
+  border:0;background:none;color:var(--fg-4);font:inherit;font-size:10px;
+  cursor:pointer;padding:3px 6px;border-radius:6px;
+}
+.bellhead .clr:hover{color:var(--fg);background:rgba(255,255,255,.05)}
+.bl{
+  display:grid;grid-template-columns:1fr auto;gap:9px;align-items:start;
+  padding:11px 13px;border-bottom:1px solid var(--line-soft);
+}
+.bl:last-child{border-bottom:0}
+.bl .tag{
+  display:inline-block;font-family:var(--mono);font-size:8.5px;font-weight:600;
+  letter-spacing:.06em;padding:2px 6px;border-radius:999px;margin-bottom:5px;
+}
+.bl.critical .tag{background:rgba(239,68,68,.15);color:#f87171;border:1px solid rgba(239,68,68,.36)}
+.bl.warning .tag{background:rgba(245,165,36,.13);color:var(--b-warm);border:1px solid rgba(245,165,36,.34)}
+.bl .lbl{font-size:11.5px;font-weight:600;color:var(--fg);line-height:1.35}
+.bl .why{font-size:10px;color:var(--fg-4);margin-top:3px;line-height:1.45}
+.bl .x{
+  width:22px;height:22px;flex:none;border-radius:6px;cursor:pointer;
+  border:1px solid var(--line);background:none;color:var(--fg-4);
+  font-size:13px;line-height:1;display:grid;place-items:center;padding:0;
+}
+.bl .x:hover{color:var(--fg);border-color:#3a3f48;background:rgba(255,255,255,.05)}
+.blempty{padding:22px 14px;font-size:11px;color:var(--fg-4);text-align:center;line-height:1.6}
+
+/* ---- core sebagai bar chart vertikal (bentuk Revenue Overview) ---- */
+.cgrid.cores{
+  display:grid;grid-template-columns:repeat(5,1fr);
+  gap:10px 8px;padding:12px 11px 10px;align-items:end;
+}
+.cgrid.cores .cell{
+  background:none;border:0;padding:0;border-radius:0;overflow:visible;
+  display:flex;flex-direction:column;align-items:center;gap:5px;
+}
+.cgrid.cores .cell .cn{
+  font-size:8px;font-weight:600;color:var(--fg-4);letter-spacing:.02em;
+  order:2;display:block;font-family:var(--mono);
+}
+.cgrid.cores .cell .cn .badge{display:none}
+.cgrid.cores .cell .ct{
+  order:0;margin:0;font-size:9.5px;font-weight:700;color:var(--fg-2);
+  font-variant-numeric:var(--num);letter-spacing:-.01em;
+}
+.cgrid.cores .cell .ct u{font-size:7.5px;font-weight:600;color:var(--fg-4);margin-left:0}
+.cgrid.cores .cell .cb{
+  order:1;width:100%;height:68px;margin:0;border-radius:0;
+  background:transparent;display:flex;align-items:flex-end;overflow:visible;
+  border-bottom:1px solid #1f2228;
+}
+.cgrid.cores .cell .cb i{
+  display:block;width:100%;border-radius:5px;
+  background:linear-gradient(180deg,rgba(255,107,0,.95),rgba(255,107,0,.45));
+  transition:height .45s cubic-bezier(.22,1,.36,1),background .25s;
+}
+.cgrid.cores .cell[data-lv="optimal"] .cb i{
+  background:linear-gradient(180deg,rgba(139,139,255,.95),rgba(139,139,255,.42));
+}
+.cgrid.cores .cell[data-lv="warm"] .cb i{
+  background:linear-gradient(180deg,rgba(245,165,36,.95),rgba(245,165,36,.4));
+}
+.cgrid.cores .cell[data-lv="hot"] .cb i{
+  background:linear-gradient(180deg,rgba(251,146,60,.95),rgba(251,146,60,.4));
+}
+.cgrid.cores .cell[data-lv="critical"] .cb i{
+  background:linear-gradient(180deg,rgba(239,68,68,.98),rgba(239,68,68,.45));
+}
+.cgrid.cores .cell[data-lv="warm"] .ct{color:var(--b-warm)}
+.cgrid.cores .cell[data-lv="hot"] .ct{color:var(--b-hot)}
+.cgrid.cores .cell[data-lv="critical"] .ct{color:var(--b-crit)}
+
+
+
+/* ---- RAM sebagai baris goal-progress (bentuk Goals Progress) ---- */
+.grow{padding:11px 13px 0}
+.grow:first-child{padding-top:12px}
+.grow .gh{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.grow .gn{font-size:10.5px;font-weight:600;color:var(--fg);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grow .gp{flex:none;font-family:var(--mono);font-size:10.5px;font-weight:700;
+  font-variant-numeric:var(--num);color:var(--fg-3)}
+.grow .gt{margin-top:7px;height:6px;border-radius:3px;background:#1f2228;overflow:hidden}
+.grow .gt i{display:block;height:100%;border-radius:3px;
+  transition:width .45s cubic-bezier(.22,1,.36,1),background .25s}
+.grow .gs{margin-top:6px;font-size:9px;color:var(--fg-4);
+  font-variant-numeric:var(--num);line-height:1.4}
+.grow[data-lv="optimal"] .gp{color:var(--fg-3)}
+.grow[data-lv="optimal"] .gt i{background:#8b8bff}
+.grow[data-lv="warm"] .gp{color:var(--b-warm)}
+.grow[data-lv="warm"] .gt i{background:var(--b-warm)}
+.grow[data-lv="hot"] .gp{color:var(--b-hot)}
+.grow[data-lv="hot"] .gt i{background:var(--b-hot)}
+.grow[data-lv="critical"] .gp{color:var(--b-crit)}
+.grow[data-lv="critical"] .gt i{background:var(--b-crit)}
+.gnote{padding:11px 13px 12px;margin-top:11px;border-top:1px solid var(--line-soft);
+  font-size:8.5px;color:var(--fg-4);line-height:1.5}
+
+/* ---- daftar proses bergaya transaksi ---- */
+.proc{
+  display:grid;grid-template-columns:24px 1fr auto auto;align-items:center;
+  gap:9px;padding:7px 0;
+}
+.proc .ic{
+  width:22px;height:22px;border-radius:7px;display:grid;place-items:center;
+  font-family:var(--mono);font-size:9.5px;font-weight:700;
+}
+.proc .nm{
+  font-size:10.5px;color:var(--fg-2);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;
+}
+
+/* ===== Revisi koneksi: pill status+mode+latensi, panel alamat, gap grafik ===== */
+.led.warn{background:var(--b-warm);color:var(--b-warm)}
+#connPill .sep{color:var(--fg-4)}
+#connMode{white-space:nowrap}
+#connLat{font-variant-numeric:var(--num)}
+
+.lnk{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:center;
+  width:100%;min-height:56px;padding:10px 12px;border-radius:var(--r-sm);
+  border:1px solid var(--line);background:var(--surface-2);color:var(--fg);
+  text-align:left;font:inherit;cursor:pointer;
+  transition:border-color .15s,background .15s,transform .1s}
+.lnk:hover{border-color:rgba(113,112,255,.45);background:rgba(113,112,255,.08)}
+.lnk:active{transform:translateY(1px)}
+.lnk:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lnk .kind{grid-column:1;grid-row:1;font-size:10px;letter-spacing:.06em;text-transform:uppercase;
+  padding:2px 6px;border-radius:6px;border:1px solid var(--line);
+  background:rgba(255,255,255,.03);color:var(--fg-3)}
+.lnk .kind.wired{color:var(--b-optimal);border-color:rgba(56,189,248,.35);background:rgba(56,189,248,.12)}
+.lnk .url{grid-column:2;grid-row:1;font-family:var(--mono);font-size:12.5px;color:var(--fg);
+  overflow-wrap:anywhere}
+.lnk .active{grid-column:3;grid-row:1;font-size:10.5px;color:var(--b-optimal);white-space:nowrap}
+.lnk .sub{grid-column:2/-1;grid-row:2;font-size:11px;color:var(--fg-3)}
+.lnk .sub.ok{color:var(--b-optimal)}
+#connBody .conn-note{font-size:11.5px;color:var(--fg-3);margin-top:8px}
+#connBody .conn-note:first-child{margin-top:0}
+#connBody .btn-mini{margin-top:10px;min-height:32px;padding:6px 12px;border-radius:8px;
+  border:1px solid var(--line);background:var(--surface-2);color:var(--fg-2);
+  font:inherit;font-size:12px;cursor:pointer}
+#connBody .btn-mini:hover{background:rgba(113,112,255,.08);border-color:rgba(113,112,255,.45)}
+#connBody .btn-mini:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.skel{height:56px;border-radius:var(--r-sm);margin-top:8px;
+  background:linear-gradient(90deg,var(--surface-2),#1b2029,var(--surface-2));
+  background-size:200% 100%;animation:shimmer 1.4s linear infinite}
+.skel:first-child{margin-top:0}
+@keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.adb{margin-top:10px;font-size:11.5px;color:var(--fg-3)}
+.adb summary{cursor:pointer;padding:4px 0}
+.adb summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.adb code{font-family:var(--mono);font-size:12px;color:var(--fg-2)}
+
+/* ===== Revisi UI: ikon status, tombol USB, fullscreen, panel lipat ===== */
+#connPill{position:relative;display:grid;place-items:center;width:34px;height:34px;padding:0;
+  gap:0;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.02);
+  color:var(--fg-3);flex:none;cursor:default}
+#connPill .ic{display:block;width:18px;height:18px;color:var(--st,var(--b-optimal))}
+#connPill .ic-usb{display:none}
+#connPill[data-mode="usb"] .ic-wifi{display:none}
+#connPill[data-mode="usb"] .ic-usb{display:block}
+#connPill #led{position:absolute;right:3px;bottom:3px;width:7px;height:7px;border-radius:50%;
+  background:currentColor;color:var(--st,var(--b-optimal));
+  box-shadow:0 0 0 2px var(--bg),0 0 7px currentColor}
+#connPill[data-state="live"]{--st:var(--b-optimal)}
+#connPill[data-state="connecting"]{--st:var(--b-warm)}
+#connPill[data-state="down"]{--st:var(--b-crit)}
+#connPill[data-state="paused"]{--st:var(--fg-3)}
+#connPill[data-state="connecting"] #led{animation:breathe 2.4s ease-in-out infinite}
+#connPill[data-state="paused"] .ic{opacity:.55}
+#connPill[data-state="paused"] #led{box-shadow:0 0 0 2px var(--bg)}
+#connPill[data-state="down"]::after{content:"";position:absolute;left:50%;top:50%;
+  width:22px;height:1.6px;border-radius:2px;background:var(--b-crit);
+  transform:translate(-50%,-50%) rotate(-45deg);pointer-events:none}
+
+#btnFull{position:relative}
+#btnFull::after{content:"";position:absolute;inset:-5px}
+#btnFull .fs-out{display:none}
+#btnFull[data-on="1"] .fs-in{display:none}
+#btnFull[data-on="1"] .fs-out{display:block}
+#btnFull[data-on="1"]{border-color:rgba(113,112,255,.55);color:var(--fg);background:rgba(113,112,255,.16)}
+#btnFull[hidden]{display:none}
+#btnFull:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+section.fold > .shead{min-height:44px;align-items:center;margin-bottom:4px;cursor:pointer}
+.foldbtn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 2px;margin:0;
+  border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;
+  cursor:pointer;white-space:nowrap}
+.foldbtn .chev{font-family:var(--mono);font-size:9px;color:var(--fg-4);transition:transform .18s}
+.foldbtn[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.foldbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+section.fold > .shead .hint{color:var(--fg-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.foldbody[hidden]{display:none}
+
+#btnUsb{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 11px;
+  border-radius:999px;border:1px solid rgba(113,112,255,.45);background:rgba(113,112,255,.14);
+  color:var(--fg);font:inherit;font-size:12px;font-weight:510;cursor:pointer;flex:none;white-space:nowrap}
+#btnUsb::after{content:"";position:absolute;inset:-6px}
+#btnUsb svg{display:block;flex:none}
+#btnUsb:hover{border-color:rgba(113,112,255,.7);background:rgba(113,112,255,.2)}
+#btnUsb:active{transform:translateY(1px)}
+#btnUsb:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#btnUsb:disabled,#btnUsb[aria-busy="true"]{cursor:default}
+#btnUsb:disabled{opacity:.55}
+#btnUsb[aria-busy="true"]{opacity:.75}
+#btnUsb[hidden]{display:none}
+#usbMsg{margin:0 2px 8px;font-size:12px;line-height:1.4;color:var(--fg-3);overflow-wrap:anywhere}
+#usbMsg[data-kind="err"]{color:#fca5a5}
+#usbMsg[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){#btnUsb:active{transform:none}}
+@media (max-width:360px){.greet{display:none}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="hrow">
+    <button type="button" class="iconbtn" id="menuBtn" aria-label="Buka menu"><svg width="15" height="11" viewBox="0 0 15 11" fill="none" aria-hidden="true"><path d="M0 1h15M0 5.5h15M0 10h15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+    <div class="avatar" id="avatar">PC</div>
+    <div class="host">
+      <div class="name"><span class="greet">Halo, </span><span id="hName">Laptop</span></div>
+      <div class="meta" id="hMeta">menghubungkan…</div>
+    </div>
+    <div class="stat" id="connPill" role="status" aria-live="polite" data-state="connecting" data-mode="wifi">
+      <svg class="ic ic-wifi" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2.5 8.5a15 15 0 0 1 19 0"/><path d="M5.6 12.2a10.4 10.4 0 0 1 12.8 0"/><path d="M8.8 15.9a5.6 5.6 0 0 1 6.4 0"/><circle cx="12" cy="19.2" r="1.1" fill="currentColor" stroke="none"/></svg>
+      <svg class="ic ic-usb" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0V8ZM12 17v4"/></svg>
+      <span class="led" id="led"></span>
+      <span class="sr-only" aria-hidden="true"><span id="hStat">live</span><span id="connDur" hidden></span><span id="connMode"><span id="connKind">—</span> <span id="connLat"></span></span></span></div>
+    <button type="button" class="iconbtn" id="btnFull" aria-label="Layar penuh" title="Layar penuh" data-on="0" hidden>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="fs-in" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="fs-out" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+    </button>
+    <button type="button" class="iconbtn" id="bellBtn" aria-label="Notifikasi"><svg width="15" height="16" viewBox="0 0 15 16" fill="none" aria-hidden="true"><path d="M7.5 1.2a4.1 4.1 0 0 0-4.1 4.1v2.6L2 10.4h11L11.6 7.9V5.3A4.1 4.1 0 0 0 7.5 1.2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="bellbadge" id="bellBadge" hidden>0</span></button>
+  </div>
+</header>
+
+<div class="alerts" id="alerts" hidden style="display:none"></div>
+
+<!-- ====== RINGKASAN: 4 metrik utama dalam satu baris ====== -->
+<section id="secSum">
+  <div class="shead"><h2>Ringkasan suhu</h2><span class="hint" id="hHint"></span></div>
+  <div class="tiles">
+    <div class="tile" id="tCpu" data-lv="optimal">
+      <div class="cap"><span>CPU</span><span class="id" id="cpuL">PKG</span></div>
+      <div class="mid">
+        <div class="val" id="cpuV">--</div>
+        <span class="dl" id="cpuD"></span>
+        <div class="ring" id="cpuR"><span id="cpuRp">–</span></div>
+      </div>
+      <div class="state" id="cpuS"></div>
+      <div class="note" id="cpuN"></div>
+    </div>
+    <div class="tile" id="tGpu" data-lv="optimal">
+      <div class="cap"><span>GPU</span><span class="id" id="gpuL">CORE</span></div>
+      <div class="mid">
+        <div class="val" id="gpuV">--</div>
+        <span class="dl" id="gpuD"></span>
+        <div class="ring" id="gpuR"><span id="gpuRp">–</span></div>
+      </div>
+      <div class="state" id="gpuS"></div>
+      <div class="note" id="gpuN"></div>
+    </div>
+    <div class="tile" id="tFps" data-lv="cool">
+      <div class="cap"><span>FPS</span><span class="id" id="fpsL">STANDBY</span></div>
+      <div class="mid">
+        <div class="val na" id="fpsV">--<u>FPS</u></div>
+        <span class="dl" id="fpsD"></span>
+        <div class="ring" id="fpsR"><span id="fpsRp">–</span></div>
+      </div>
+      <div class="state" id="fpsS">STANDBY</div>
+      <div class="note" id="fpsN">Menunggu game / aplikasi 3D</div>
+    </div>
+    <div class="tile" id="tSsd" data-lv="optimal">
+      <div class="cap"><span>SSD</span><span class="id" id="ssdL">NVME</span></div>
+      <div class="mid">
+        <div class="val" id="ssdV">--</div>
+        <span class="dl" id="ssdD"></span>
+        <div class="ring" id="ssdR"><span id="ssdRp">–</span></div>
+      </div>
+      <div class="state" id="ssdS"></div>
+      <div class="note" id="ssdN"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ====== Donut: komposisi memori (bentuk Expense Breakdown) ====== -->
+<section id="secMem">
+  <div class="shead"><h2>Komposisi memori</h2><span class="hint" id="memHint"></span></div>
+  <div class="card">
+    <div class="dnwrap">
+      <canvas id="donutC"></canvas>
+      <div class="dnleg" id="donutLg"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ====== RAM per slot (di atas, tepat setelah ringkasan) ====== -->
+<section>
+  <div class="shead"><h2>Suhu RAM per slot</h2><span class="hint" id="ramHint"></span></div>
+  <div class="slots" id="slots">
+    <div class="slot" data-lv="optimal"><div class="top"><span class="nm">Slot 1</span></div>
+      <div class="temps"><div class="temp skel">--</div></div>
+      <div class="sub">menunggu...</div></div>
+    <div class="slot" data-lv="optimal"><div class="top"><span class="nm">Slot 2</span></div>
+      <div class="temps"><div class="temp skel">--</div></div>
+      <div class="sub">menunggu...</div></div>
+  </div>
+</section>
+
+<!-- ====== CPU: semua core dalam satu grid padat ====== -->
+<section id="secCores" class="fold">
+  <div class="shead">
+    <h2><button type="button" class="foldbtn" aria-expanded="true" aria-controls="secCoresBody">CPU per core<span class="chev" aria-hidden="true">▸</span></button></h2>
+    <span class="hint" id="coreHint"></span>
+  </div>
+  <div class="foldbody" id="secCoresBody">
+    <div class="card">
+      <div class="cgrid cores" id="cores"></div>
+      <div class="gnote" id="coreNote"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ====== Beban & daya: grid metrik kecil ====== -->
+<section id="secPower" class="fold">
+  <div class="shead">
+    <h2><button type="button" class="foldbtn" aria-expanded="true" aria-controls="secPowerBody">Beban &amp; daya<span class="chev" aria-hidden="true">▸</span></button></h2>
+    <span class="hint" id="powerHint"></span>
+  </div>
+  <div class="foldbody" id="secPowerBody">
+    <div class="card">
+      <div class="cgrid stats" id="statGrid"></div>
+      <div class="rows" id="loadRows"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ====== Grafik ====== -->
+<section id="secChart">
+  <div class="shead"><h2>Suhu 60 menit</h2><span class="hint" id="chartHint"></span></div>
+  <div class="card">
+    <div class="chartwrap"><canvas id="chartMain"></canvas></div>
+    <div class="legend">
+      <span><i style="background:#7170ff"></i>CPU <b id="lgCpu">–</b></span>
+      <span><i style="background:#22d3ee"></i>GPU <b id="lgGpu">–</b></span>
+      <span><i style="background:#f5a524"></i>SSD <b id="lgSsd">–</b></span>
+      <span><i style="background:#e5e7eb"></i>Beban <b id="lgLoad">–</b></span>
+    </div>
+    <div class="chartwrap"><canvas id="chartRam"></canvas></div>
+    <div class="legend">
+      <span><i style="background:#34d399"></i>Slot 1 <b id="lgR1">–</b></span>
+      <span><i style="background:#f472b6"></i>Slot 2 <b id="lgR2">–</b></span>
+      <span class="sp" id="ramSpread"></span>
+    </div>
+    <div class="zline"><i></i><span id="axisNote">garis putus = batas panas / kritis</span></div>
+  </div>
+</section>
+
+<!-- ====== Alamat koneksi ====== -->
+<section id="secConn" class="fold">
+  <div class="shead">
+    <h2><button type="button" class="foldbtn" aria-expanded="false" aria-controls="secConnBody">Alamat koneksi<span class="chev" aria-hidden="true">▸</span></button></h2>
+    <span class="hint"></span>
+    <button type="button" id="btnUsb" aria-label="Koneksi USB">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0V8ZM12 17v4"/></svg>
+      <span id="btnUsbLabel">Koneksi USB</span>
+    </button>
+  </div>
+  <p id="usbMsg" role="status" aria-live="polite" hidden></p>
+  <div class="foldbody" id="secConnBody" hidden>
+    <div class="card" id="connBody" aria-busy="true">
+      <div class="skel" aria-hidden="true"></div>
+      <div class="skel" aria-hidden="true"></div>
+      <span class="sr-only">membaca alamat…</span>
+    </div>
+  </div>
+</section>
+
+<!-- ====== DETAIL: semua dilipat supaya halaman tetap pendek ====== -->
+<section id="secDetail" class="fold">
+  <div class="shead">
+    <h2><button type="button" class="foldbtn" aria-expanded="false" aria-controls="secDetailBody">Detail perangkat<span class="chev" aria-hidden="true">▸</span></button></h2>
+    <span class="hint"></span>
+  </div>
+  <div class="foldbody" id="secDetailBody" hidden>
+    <div class="card">
+      <details>
+        <summary><span class="ic">⌁</span>Detail CPU<span class="cv">&#9656;</span></summary>
+        <div class="body"><div class="rows" id="cpuDetail"></div></div>
+      </details>
+      <details>
+        <summary><span class="ic">▣</span>Detail GPU<span class="cv">&#9656;</span></summary>
+        <div class="body"><div class="rows" id="gpuDetail"></div></div>
+      </details>
+      <details>
+        <summary><span class="ic">▤</span>Penyimpanan (SSD)<span class="cv">&#9656;</span></summary>
+        <div class="body"><div class="rows" id="ssdRows"></div></div>
+      </details>
+      <details>
+        <summary><span class="ic">⚡</span>Baterai &amp; kipas<span class="cv">&#9656;</span></summary>
+        <div class="body"><div class="rows" id="batRows"></div></div>
+      </details>
+      <details>
+        <summary><span class="ic">◎</span>Batas suhu yang dipakai<span class="cv">&#9656;</span></summary>
+        <div class="body"><div class="rows" id="limitRows"></div></div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section id="secProc" class="fold">
+  <div class="shead">
+    <h2><button type="button" class="foldbtn" aria-expanded="false" aria-controls="secProcBody">Proses terberat<span class="chev" aria-hidden="true">▸</span></button></h2>
+    <span class="hint" id="procHint"></span>
+  </div>
+  <div class="foldbody" id="secProcBody" hidden>
+    <div class="card"><div id="procs"></div></div>
+  </div>
+</section>
+
+
+
+
+
+
+<!-- ====== Sidebar (drawer) ====== -->
+<div class="scrim" id="scrim"></div>
+<aside class="side" id="side">
+  <div class="brand">
+    <div class="avatar" id="sideAvatar">PC</div>
+    <div><b id="sideHost">Laptop</b><span id="sideSub">monitor suhu</span></div>
+  </div>
+  <nav id="sideNav">
+    <a href="#secSum" class="on" data-sec="secSum">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 1.6c1.6 2.2 3.2 4 3.2 6.1A3.2 3.2 0 1 1 4.8 7.7C4.8 5.6 6.4 3.8 8 1.6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+      Suhu</a>
+    <a href="#secChart" data-sec="secChart">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M1.8 12.4h12.4M3.6 9.6V6.2M7 11.2V3.4M10.4 9.2V5M13.4 10.6V7.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+      Grafik</a>
+    <a href="#secConn" data-sec="secConn">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6.6 9.4l2.8-2.8M5.2 10.8l-1.3 1.3a2.1 2.1 0 0 0 3 3l1.3-1.3M10.8 5.2l1.3-1.3a2.1 2.1 0 0 1 3 3l-1.3 1.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+      Koneksi</a>
+    <a href="#secProc" data-sec="secProc">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2.4 4.4h11.2M2.4 8h11.2M2.4 11.6h7.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+      Proses</a>
+    <a href="#secDetail" data-sec="secDetail">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2v4M8 4.9v.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+      Info</a>
+  </nav>
+  <div class="foot" id="sideFoot">sumber: –</div>
+</aside>
+
+<!-- ====== Panel notifikasi ====== -->
+<div class="bellpanel" id="bellPanel" role="dialog" aria-label="Notifikasi">
+  <div class="bellhead">
+    <b>Notifikasi</b>
+    <button type="button" class="clr" id="bellClear">abaikan semua</button>
+  </div>
+  <div id="bellList"></div>
+</div>
+
+<footer>
+  <div class="fl"><span id="src">sumber: –</span></div>
+  <div class="fl">
+    <span>perbarui <b id="poll">1</b>s</span>
+    <span class="sp"></span>
+    <button id="btnRefresh" type="button" title="Ambil data terbaru sekarang">Segarkan</button>
+    <button id="btnDensity" type="button">Rapat</button>
+    <button id="btnPause" type="button">Jeda</button>
+    <button id="btnRestart" type="button" hidden>Restart</button>
+    <button id="btnOff" type="button" class="danger" hidden>Matikan</button>
+  </div>
+</footer>
+
+<!-- Lembar konfirmasi restart -->
+<div class="sheet" id="rstSheet" role="dialog" aria-modal="true" aria-labelledby="rstTitle">
+  <div class="card" id="rstCard">
+    <h3 id="rstTitle">Mulai ulang sistem?</h3>
+    <p class="lead">Server monitoring akan dijalankan ulang dari awal.</p>
+    <ul>
+      <li>Data sensor dibaca ulang dari nol (riwayat grafik dikosongkan)</li>
+      <li>LibreHardwareMonitor <b>tidak</b> dimatikan</li>
+      <li>Butuh sekitar 4 detik, lalu halaman ini menyambung sendiri</li>
+    </ul>
+    <div class="acts" id="rstActs">
+      <button type="button" id="rstCancel">Batal</button>
+      <button type="button" id="rstGo" class="go">Ya, mulai ulang</button>
+    </div>
+    <div class="note" id="rstNote">
+      Dipakai kalau angka terasa macet atau sensor tidak terbaca. Tidak perlu
+      menyentuh laptop.
+    </div>
+  </div>
+</div>
+
+<!-- Lembar konfirmasi matikan -->
+<div class="sheet" id="offSheet" role="dialog" aria-modal="true" aria-labelledby="offTitle">
+  <div class="card" id="offCard">
+    <h3 id="offTitle">Matikan monitoring?</h3>
+    <p class="lead">Ini akan menghentikan yang sedang jalan di laptop:</p>
+    <ul>
+      <li>Dashboard web ini (tidak bisa dibuka lagi)</li>
+      <li id="liLhm">LibreHardwareMonitor (pembaca suhu)</li>
+    </ul>
+    <label class="opt" id="optLhm">
+      <input type="checkbox" id="chkLhm" checked>
+      <span>Sekaligus matikan LibreHardwareMonitor
+        <span class="d">Kalau tidak dicentang, hanya dashboard yang berhenti.</span>
+      </span>
+    </label>
+    <div class="acts" id="offActs">
+      <button type="button" id="offCancel">Batal</button>
+      <button type="button" id="offGo" class="go">Ya, matikan</button>
+    </div>
+    <div class="note" id="offNote">
+      Setelah dimatikan, alamat ini tidak akan bisa dibuka lagi. Untuk memakai
+      lagi, jalankan <code>1. NYALAKAN Monitor Laptop.bat</code> di Desktop laptop.
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+var $ = function (id) { return document.getElementById(id); };
+var NA = "–";
+
+/* ---------- pemformat ---------- */
+function num(v) {
+  if (v === null || v === undefined || v === "" || isNaN(Number(v))) return null;
+  return Number(v);
+}
+function fx(v, d) { var n = num(v); return n === null ? NA : n.toFixed(d === undefined ? 0 : d); }
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function uptime(s) {
+  var n = num(s); if (n === null) return NA;
+  var d = Math.floor(n / 86400), h = Math.floor(n % 86400 / 3600), m = Math.floor(n % 3600 / 60);
+  return (d ? d + "h " : "") + h + "j " + m + "m";
+}
+function kb(v) { var n = num(v); return n === null ? NA : n.toFixed(0) + " KB/s"; }
+function gb(v, d) { var n = num(v); return n === null ? NA : n.toFixed(d === undefined ? 1 : d) + " GB"; }
+
+/* ---------- tingkat suhu ----------
+   Ambang asli dikirim server per sensor (limits.warm/hot/critical).
+   Angka berikut hanya jaring pengaman kalau server tidak mengirim. */
+var TB = {
+  cpu:  { optimal: 60, warm: 80, hot: 90, critical: 100 },
+  gpu:  { optimal: 75, warm: 83, hot: 87, critical: 90 },
+  nvme: { optimal: 60, warm: 70, hot: 80, critical: 85 },
+  ram:  { optimal: 45, warm: 50, hot: 55, critical: 85 },
+  cpu_load: { optimal: 60, warm: 85, hot: 95, critical: 100 }
+};
+var BAND_LABEL = { optimal: "optimal", warm: "hangat", hot: "panas", critical: "kritis" };
+/* warna tingkat, dipakai grafik juga */
+var BAND_COLOR = { optimal: "#38bdf8", warm: "#f5a524", hot: "#fb923c", critical: "#ef4444" };
+
+function bandOf(kind, v, lim) {
+  var n = num(v); if (n === null) return null;
+  var b = lim || TB[kind]; if (!b) return null;
+  if (n >= b.critical) return "critical";
+  if (n >= b.hot) return "hot";
+  if (n >= b.warm) return "warm";
+  return "optimal";
+}
+/* posisi bar dalam % skala 0..kritis supaya panjangnya bermakna */
+/* skala bar core: 30 derajat ke batas panas, bukan 0 ke batas kritis.
+   Suhu idle 45-60 derajat kalau diskalakan 0..100 membuat semua batang
+   sama tinggi; mulai dari 30 membuat selisih antar core terbaca. */
+function corePct(v, lim) {
+  var n = num(v); if (n === null) return 0;
+  var top = (lim && lim.warm) || 80;
+  var lo = 30;
+  if (top <= lo) top = lo + 30;
+  return Math.max(4, Math.min(100, 100 * (n - lo) / (top - lo)));
+}
+
+function barPct(v, lim) {
+  var n = num(v); if (n === null) return 0;
+  var top = (lim && lim.critical) || 100;
+  return Math.max(0, Math.min(100, 100 * n / top));
+}
+function hueClass(band) {
+  return band === "warm" ? "hue-warm" : band === "hot" ? "hue-hot" : band === "critical" ? "hue-crit" : "";
+}
+
+var POLL = 2, paused = false, hist = [], last = null;
+var alertShape = null;   /* bentuk alert (tingkat+nama), supaya DOM tidak dibangun ulang tiap detik */
+
+/* ---------- render utama ---------- */
+function render(live) {
+  var d = live.data;
+  lhmOk = !!live.lhm;
+  paintConn();
+  if (!d) { $("hMeta").textContent = "menunggu sampel pertama…"; return; }
+  last = d;
+
+  var c = d.cpu, g = d.gpu, st = d.storage, m = d.memory, b = d.battery,
+      net = d.network, sys = d.system;
+
+  $("hName").textContent = d.host || "Laptop";
+  $("avatar").textContent = (d.host || "PC").slice(0, 2).toUpperCase();
+  $("hMeta").textContent = [(c.name || "CPU"), d.time].filter(Boolean).join(" · ");
+  $("hHint").textContent = lhmOk ? "" : "sensor terbatas";
+  if ($("sideHost")) $("sideHost").textContent = d.host || "Laptop";
+  if ($("sideAvatar")) $("sideAvatar").textContent = (d.host || "PC").slice(0, 2).toUpperCase();
+  if ($("sideSub")) $("sideSub").textContent = (c.name || "monitor suhu");
+
+  /* alert
+     Elemen alert dibangun HANYA saat muncul/hilang atau saat tingkatnya
+     berubah. Kalau cuma angkanya yang bergerak (99.0°C -> 98.0°C), teksnya
+     diganti di tempat lewat textContent - DOM tidak dibangun ulang, jadi
+     animasi masuknya tidak diputar ulang dan peringatan tidak berkedip. */
+  var box = $("alerts"), al = d.alerts || [];
+  var shape = al.map(function (a) { return a.level + "|" + a.label; }).join("~");
+
+  if (shape !== alertShape) {
+    alertShape = shape;
+    if (al.length) {
+      box.hidden = false;
+      box.innerHTML = al.map(function (a) {
+        return '<div class="al ' + (a.level === "critical" ? "critical" : "warning") + '">' +
+          '<span class="tag">' + (a.level === "critical" ? "kritis" : "panas") + "</span>" +
+          "<span>" + esc(a.label) + "</span>" +
+          '<span class="why"></span></div>';
+      }).join("");
+    } else {
+      box.hidden = true;
+      box.innerHTML = "";
+    }
+    syncConnAlert();
+  }
+  if (window.__renderBell) window.__renderBell(al);
+  if (al.length) {
+    var whys = box.querySelectorAll(".why");
+    for (var ai = 0; ai < al.length && ai < whys.length; ai++) {
+      var txt = al[ai].text || "";
+      if (whys[ai].textContent !== txt) whys[ai].textContent = txt;
+    }
+  }
+
+  /* ---- tile: CPU ---- */
+  var cl = c.band_limits || TB.cpu;
+  setTile("cpu", c.temp, "°C", bandOf("cpu", c.temp, cl),
+    [c.power != null ? fx(c.power, 0) + " W" : null,
+     c.load != null ? fx(c.load, 0) + "% beban" : null,
+     c.temp_max_core != null ? "core " + fx(c.temp_max_core, 0) + "°" : null
+    ].filter(Boolean).join(" · "), cl, "batas " + fx(cl.critical, 0) + "°");
+  if (c.tjmax_measured) $("cpuL").textContent = "TJMAX " + fx(c.tjmax_measured, 0) + "°";
+  setDelta("cpu", c.temp);
+
+  /* ---- tile: GPU ---- */
+  var gl = g.band_limits || TB.gpu;
+  setTile("gpu", g.temp, "°C", bandOf("gpu", g.temp, gl),
+    [g.load != null ? fx(g.load, 0) + "%" : null,
+     g.power != null ? fx(g.power, 0) + " W" : null,
+     g.temp_mem != null ? "VRAM " + fx(g.temp_mem, 0) + "°" : null
+    ].filter(Boolean).join(" · "), gl, "throttle " + fx(gl.hot, 0) + "°");
+  setDelta("gpu", g.temp);
+
+  /* ---- tile: RAM ---- */
+  var slots = m.slots || [];
+  var hotSlot = null;
+  slots.forEach(function (s) {
+    if (!hotSlot || (num(s.temp) !== null &&
+        num(s.temp) > (num(hotSlot.temp) === null ? -99 : num(hotSlot.temp)))) hotSlot = s;
+  });
+  var rl = m.band_limits || TB.ram;
+  if (hotSlot && hotSlot.high_limit) rl = { optimal: hotSlot.high_limit - 10, warm: hotSlot.high_limit - 5,
+                                            hot: hotSlot.high_limit, critical: hotSlot.critical_limit || 85 };
+
+  /* ---- tile: FPS (RivaTuner / MSI Afterburner) ---- */
+  var fpsInfo = d.fps || {};
+  var curFps = num(fpsInfo.fps);
+  /* di bawah 1 FPS = aplikasi tidak sedang render (RTSS kadang lapor 0
+     untuk jendela diam) -> perlakukan sebagai STANDBY, bukan KRITIS */
+  var fpsActive = curFps !== null && curFps >= 1;
+  var fpsBand = fpsActive ? (fpsInfo.band || "cool") : "cool";
+  var fpsNote = "";
+  if (fpsActive) {
+    var parts = [];
+    if (fpsInfo.frametime_ms) parts.push(fx(fpsInfo.frametime_ms, 1) + " ms");
+    if (fpsInfo.fps_min && fpsInfo.fps_max) parts.push("min " + fx(fpsInfo.fps_min, 0) + " · maks " + fx(fpsInfo.fps_max, 0));
+    fpsNote = parts.join(" · ") || (fpsInfo.app || "Game aktif");
+  } else if (fpsInfo.rtss_running || fpsInfo.msi_running) {
+    fpsNote = "Menunggu game / aplikasi 3D";
+  } else {
+    fpsNote = "Buka MSI Afterburner / RTSS";
+  }
+
+  var fpsState = fpsActive
+    ? (curFps >= 60 ? "MULUS" : (curFps >= 30 ? "CUKUP · 30+ FPS" : "DROP · <30 FPS"))
+    : (fpsInfo.rtss_running ? "STANDBY" : "OFFLINE");
+
+  setTile("fps", fpsActive ? curFps : null, "FPS", fpsBand, fpsNote,
+    { critical: 144, warm: 30, hot: 60 }, fpsState);
+  setDelta("fps", curFps);
+  if ($("fpsL")) {
+    if (fpsInfo.app) {
+      var appClean = fpsInfo.app.replace(/\.exe$/i, "").toUpperCase();
+      $("fpsL").textContent = appClean.length > 10 ? appClean.slice(0, 9) + "…" : appClean;
+    } else {
+      $("fpsL").textContent = fpsInfo.rtss_running ? "RTSS" : "STANDBY";
+    }
+  }
+
+  /* ---- tile: SSD ---- */
+  var sl = st.band_limits || TB.nvme;
+  setTile("ssd", st.temp, "°C", bandOf("nvme", st.temp, sl),
+    [st.life != null ? "sehat " + fx(st.life, 0) + "%" : null,
+     st.free_gb != null ? fx(st.free_gb, 0) + " GB kosong" : null,
+     (st.read != null || st.write != null) ? "R " + fx(st.read, 0) + " W " + fx(st.write, 0) : null
+    ].filter(Boolean).join(" · "), sl, "awas " + fx(sl.hot, 0) + "°");
+  setDelta("ssd", st.temp);
+
+  renderSlots(slots, m, rl);
+  renderStats(c, g, st, m, net, sys);
+  renderLoad(c, g, st, m, net, sys);
+  renderCores(c, cl);
+  if (foldOpen("secDetail")) {
+    renderLimits(c, g, st, m, b);
+    renderCpuDetail(c, net, sys);
+    renderSsd(st);
+    renderGpuDetail(g);
+    renderBattery(b, d.fans);
+  }
+  renderProcs(sys);
+  drawDonut(m);
+  renderChart();
+
+  var ns = d.source && d.source.lhm_sensors ? d.source.lhm_sensors : 0;
+  $("src").textContent = "sumber: LibreHardwareMonitor · " + ns + " sensor" +
+    ((d.source && d.source.lhm) ? "" : " (tidak aktif)");
+  $("poll").textContent = POLL;
+  if ($("sideFoot")) $("sideFoot").textContent = $("src").textContent;
+}
+
+function setTile(key, value, unit, band, note, lim, stateText) {
+  var t = $("t" + key.charAt(0).toUpperCase() + key.slice(1));
+  var v = $(key + "V"), s = $(key + "S"), n = $(key + "N");
+  var r = $(key + "R"), rp = $(key + "Rp");
+  if (!t || !v) return;
+  t.setAttribute("data-lv", band || "optimal");
+  var val = num(value);
+  var p = barPct(val, lim);
+  if (val === null) {
+    if (unit === "FPS") {
+      v.className = "val na"; v.innerHTML = "--<u>FPS</u>";
+      s.textContent = stateText || "STANDBY";
+    } else {
+      v.className = "val na"; v.textContent = "tidak ada data"; s.textContent = "";
+    }
+  } else {
+    v.className = "val";
+    v.innerHTML = fx(val, 0) + "<u>" + unit + "</u>";
+    s.textContent = (BAND_LABEL[band] || "") + (stateText ? " · " + stateText : "");
+  }
+  if (r) r.style.setProperty("--p", val === null ? "0" : p.toFixed(1));
+  if (rp) rp.textContent = val === null ? NA : Math.round(p) + "%";
+  n.textContent = note || "";
+}
+
+/* ---------- RAM per slot ---------- */
+function renderSlots(slots, m, rl) {
+  var box = $("slots");
+  if (!slots.length) {
+    box.innerHTML = '<div class="slot" data-lv="optimal">' +
+      '<div class="top"><span class="nm">Slot RAM</span></div>' +
+      '<div class="temps"><div class="temp skel">' + NA + '</div></div>' +
+      '<div class="sub">laptop ini tidak melaporkan sensor suhu modul</div></div>';
+    $("ramHint").textContent = "";
+    return;
+  }
+  $("ramHint").textContent = m.slots_used
+    ? m.slots_used + "/" + (m.slots_total || "?") + " slot terisi" : "";
+
+  box.innerHTML = slots.map(function (s, idx) {
+    var hi = s.high_limit, cr = s.critical_limit;
+    var lim = { optimal: (hi || 45) - 10, warm: (hi || 55) - 5, hot: hi || 55, critical: cr || 85 };
+    var band = bandOf("ram", s.temp, lim);
+    var top = lim.critical;
+    var bits = [s.mem_type, s.capacity_gb != null ? s.capacity_gb + " GB" : null,
+                s.speed_mts ? s.speed_mts + " MT/s" : null].filter(Boolean).join(" · ");
+    /* penanda ambang di bawah track */
+    var marks = "";
+    if (hi && cr) {
+      marks = '<div class="marks">' +
+        '<span class="tick" style="left:' + (100 * lim.warm / top) + '%"></span>' +
+        '<span class="lb" style="left:' + (100 * lim.warm / top) + '%">' + fx(lim.warm, 0) + '°</span>' +
+        '<span class="tick" style="left:' + (100 * hi / top) + '%"></span>' +
+        '<span class="lb" style="left:' + (100 * hi / top) + '%">' + fx(hi, 0) + '°</span>' +
+        '<span class="tick" style="left:100%"></span>' +
+        '<span class="lb" style="left:100%;transform:translateX(-100%)">' + fx(cr, 0) + '°</span>' +
+        '</div>';
+    }
+    return '<div class="slot" data-lv="' + band + '">' +
+      '<div class="top"><span class="nm">' + esc(s.label || ("Slot " + s.slot)) + "</span>" +
+      '<span class="cap">' + esc(s.manufacturer || "") + "</span>" +
+      '<span class="lv">' + (BAND_LABEL[band] || "") + "</span></div>" +
+      '<div class="temps">' +
+        '<div class="temp">' + fx(s.temp, 1) + "<u>°C</u></div>" +
+        '<canvas class="spark" id="spark' + idx + '"></canvas>' +
+      "</div>" +
+      '<div class="sub">' +
+        ((s.min != null && s.max != null)
+          ? "min " + fx(s.min, 1) + "° · maks " + fx(s.max, 1) + "°"
+          : "min/maks belum terkumpul") +
+        (s.pct_of_limit != null ? " · " + fx(s.pct_of_limit, 0) + "% dari alarm modul" : "") +
+      "</div>" +
+      '<div class="track"><i style="width:' + barPct(s.temp, lim) + '%"></i></div>' + marks +
+      '<div class="spec"><b>' + esc(bits || "spesifikasi tidak tersedia") + "</b><br>" +
+      "alarm modul " + fx(hi, 0) + "° · kritis " + fx(cr, 0) + "°" +
+      (s.locator ? " · " + esc(s.locator) : "") + "</div>" +
+      "</div>";
+  }).join("");
+  drawSparklines();
+}
+
+/* ---------- grid metrik ringkas (daya, clock, memori) ---------- */
+function renderStats(c, g, st, m, net, sys) {
+  if (!foldOpen("secPower")) return;
+  var cells = [];
+  function cell(label, val, unit, detail, band) {
+    cells.push('<div class="cell stat2"' + (band ? ' data-lv="' + band + '"' : "") + ">" +
+      '<div class="sk">' + label + "</div>" +
+      '<div class="sv">' + val + (unit ? "<u>" + unit + "</u>" : "") + "</div>" +
+      '<div class="sd">' + (detail || "") + "</div></div>");
+  }
+  var lb = c.band_limits || TB.cpu;
+  cell("Daya CPU", fx(c.power, 0), "W",
+       c.power_max != null ? "puncak " + fx(c.power_max, 0) + "W" : "");
+  cell("Clock", c.clock != null ? (c.clock / 1000).toFixed(2) : NA, "GHz",
+       c.clock_max != null ? "maks " + (c.clock_max / 1000).toFixed(2) : "");
+  cell("Tegangan", fx(c.voltage, 2), "V", "sisa " + fx(c.distance_to_tjmax, 0) + "° ke TjMax");
+  cell("Daya GPU", fx(g.power, 0), "W",
+       g.power_limit != null ? "dari " + fx(g.power_limit, 0) + "W" : (g.pstate || ""));
+  cell("VRAM", fx(g.vram_used, 0), "MB",
+       g.vram_total != null ? "dari " + fx(g.vram_total, 0) : "");
+  cell("Memori", fx(m.load, 0), "%", fx(m.used_gb, 1) + " GB terpakai");
+  cell("Disk C:", fx(sys.disk_free_gb, 0), "GB", "kosong");
+  cell("Jaringan", "↑" + fx(net.upload, 0) + " ↓" + fx(net.download, 0), "",
+       net.iface ? esc(net.iface) : "");
+  $("statGrid").innerHTML = cells.join("");
+}
+
+/* ---------- baris data ---------- */
+function kv(k, v, cls) {
+  return '<div class="row"><span class="k">' + k + "</span>" +
+         '<span class="v ' + (cls || "") + '">' + v + "</span></div>";
+}
+function renderLoad(c, g, st, m, net, sys) {
+  var h = "";
+  h += kv("Beban CPU", c.load != null
+    ? fx(c.load, 0) + " %" + (c.load_max_core != null ? ' <em>core ' + fx(c.load_max_core, 0) + "%</em>" : "")
+    : NA, hueClass(bandOf("cpu_load", c.load, TB.cpu_load)));
+  h += kv("Beban GPU", g.load != null ? fx(g.load, 0) + " %" +
+    (g.pstate ? ' <em>' + esc(g.pstate) + "</em>" : "") : NA);
+  if (m.pagefile_used_gb != null)
+    h += kv("Virtual / pagefile", fx(m.pagefile_used_gb, 1) + " GB <em>" + fx(m.pagefile_load, 0) + "%</em>");
+  h += kv("Uptime", uptime(sys.uptime_s) +
+    (sys.boot_time ? ' <em>nyala ' + esc(sys.boot_time) + "</em>" : ""));
+  var ph = (c.power != null ? fx(c.power, 0) + " W" : "") +
+    (c.load != null ? (c.power != null ? " · " : "") + "beban " + fx(c.load, 0) + "%" : "");
+  var pEl = $("powerHint");
+  if (pEl && pEl.textContent !== ph) pEl.textContent = ph;
+  if (!foldOpen("secPower")) return;
+  $("loadRows").innerHTML = h;
+}
+
+/* ---------- per-core: grid padat ---------- */
+function renderCores(c, lim) {
+  var cores = c.cores || [], box = $("cores");
+  if (!cores.length) {
+    $("coreHint").textContent = "";
+    if (!foldOpen("secCores")) return;
+    box.innerHTML = '<div class="cell"><div class="cn">' + NA +
+      '</div><div class="ct">' + NA + "</div></div>";
+    return;
+  }
+  var temps = [];
+  cores.forEach(function (x) { if (num(x.temp) !== null) temps.push(num(x.temp)); });
+  var avg = c.temp_avg != null ? c.temp_avg
+    : (temps.length ? temps.reduce(function (a, bb) { return a + bb; }, 0) / temps.length : null);
+  $("coreHint").textContent = avg != null ? "rata " + fx(avg, 0) + "°" : "";
+  if (!foldOpen("secCores")) return;
+
+  box.innerHTML = cores.map(function (x) {
+    var band = bandOf("cpu", x.temp, lim);
+    /* nama pendek: "P-Core #3" -> "P3", "E-Core #1" -> "E1" */
+    var short = String(x.name).replace(/-Core #/i, "").replace(/\s+/g, "");
+    var kind = short.charAt(0).toUpperCase() === "P" ? "P-core" : "E-core";
+    return '<div class="cell" data-lv="' + band + '">' +
+      '<div class="cn">' + esc(short) +
+      '<span class="badge">' + kind.charAt(0) + "</span></div>" +
+      '<div class="ct">' + fx(x.temp, 0) + "<u>°C</u></div>" +
+      '<div class="cb"><i style="height:' + corePct(x.temp, lim) + '%"></i></div>' +
+      "</div>";
+  }).join("");
+
+  var note = $("coreNote");
+  if (note) {
+    var hotIdx = -1, hotT = -1;
+    cores.forEach(function (x, i) {
+      var v = num(x.temp);
+      if (v !== null && v > hotT) { hotT = v; hotIdx = i; }
+    });
+    var warm = num(lim && lim.warm);
+    if (hotIdx >= 0 && hotT >= 0 && warm !== null && hotT >= warm) {
+      note.textContent = "core terpanas " + fx(hotT, 0) + "°, di atas ambang hangat " +
+        fx(warm, 0) + "°";
+    } else if (hotT >= 0 && warm !== null) {
+      note.textContent = "semua core di bawah ambang hangat " + fx(warm, 0) +
+        "° · terpanas " + fx(hotT, 0) + "°";
+    } else {
+      note.textContent = "";
+    }
+  }
+}
+
+/* ---------- daftar batas yang dipakai ---------- */
+function renderLimits(c, g, st, m, b) {
+  var rows = [];
+  function line(label, lim, note) {
+    if (!lim || lim.warm == null) return;
+    rows.push(kv(label, "hangat " + fx(lim.warm, 0) + "° · panas " + fx(lim.hot, 0) +
+      "° · kritis " + fx(lim.critical, 0) + "°" + (note ? ' <em>' + note + "</em>" : "")));
+  }
+  line("CPU", c.band_limits, "TjMax " + fx(c.tjmax_measured || c.tjmax, 0) + "° (Intel ARK)");
+  line("GPU", g.band_limits, g.throttle_temp ? "throttle driver " + fx(g.throttle_temp, 0) + "°" : "");
+  line("SSD", st.band_limits, "batas SMART drive");
+  line("RAM", m.band_limits, "alarm modul / JEDEC");
+  line("Baterai", b.band_limits, "level, arah terbalik");
+  rows.push(kv("Catatan", "batas diambil dari perangkat sendiri bila tersedia", "mute"));
+  $("limitRows").innerHTML = rows.join("");
+}
+
+function renderCpuDetail(c, net, sys) {
+  var h = "";
+  h += kv("Suhu paket", fx(c.temp, 1) + " °C");
+  h += kv("Tertinggi sejak nyala", fx(c.temp_max_seen, 1) + " °C");
+  h += kv("Terendah sejak nyala", fx(c.temp_min, 1) + " °C");
+  h += kv("TjMax terukur", c.tjmax_measured ? fx(c.tjmax_measured, 0) + " °C <em>dari sensor</em>" : NA);
+  h += kv("Daya core / platform", fx(c.power_cores, 1) + " / " + fx(c.power_platform, 1) + " W");
+  h += kv("Bus", fx(c.clock_bus, 1) + " MHz");
+  h += kv("Proses berjalan", sys.process_count != null
+    ? sys.process_count + " <em>" + fx(sys.cores_physical, 0) + " fisik / " + fx(sys.cores, 0) + " logis</em>" : NA);
+  h += kv("IP laptop", esc(net.ip || NA) + (net.iface ? ' <em>' + esc(net.iface) + "</em>" : ""));
+  $("cpuDetail").innerHTML = h;
+}
+
+function renderSsd(st) {
+  var h = "";
+  h += kv("Model", esc(st.name || NA));
+  h += kv("Suhu sekarang", fx(st.temp, 1) + " °C" +
+    (st.temp_max_seen != null ? ' <em>puncak ' + fx(st.temp_max_seen, 0) + "°</em>" : ""),
+    hueClass(st.band));
+  h += kv("Batas drive", st.warning_limit != null
+    ? "awas " + fx(st.warning_limit, 0) + "° · kritis " + fx(st.critical_limit, 0) + "° <em>dari SMART</em>" : NA, "mute");
+  h += kv("Kesehatan (Life)", st.life != null ? fx(st.life, 1) + " %" +
+    (st.pct_used != null ? ' <em>terpakai ' + fx(st.pct_used, 1) + "%</em>" : "") : NA);
+  h += kv("Ruang", st.free_gb != null
+    ? "kosong " + fx(st.free_gb, 1) + " / " + fx(st.total_gb, 1) + " GB" : NA);
+  h += kv("Aktivitas", (st.read != null || st.write != null)
+    ? "R " + fx(st.read, 0) + " · W " + fx(st.write, 0) + " KB/s" : NA);
+  h += kv("Total ditulis", st.data_written_tb != null ? fx(st.data_written_tb, 1) + " TB" +
+    (st.data_read_tb != null ? ' <em>baca ' + fx(st.data_read_tb, 1) + " TB</em>" : "") : NA);
+  h += kv("Jam nyala", st.power_on_hours != null
+    ? fx(st.power_on_hours, 0) + " jam <em>" + fx(st.power_on_count, 0) + " kali</em>" : NA);
+  $("ssdRows").innerHTML = h;
+}
+
+function renderGpuDetail(g) {
+  var h = "";
+  h += kv("Model", esc(g.name || NA));
+  h += kv("Suhu GPU", fx(g.temp, 1) + " °C" +
+    (g.temp_max_seen != null ? ' <em>puncak ' + fx(g.temp_max_seen, 0) + "°</em>" : ""), hueClass(g.band));
+  h += kv("Suhu VRAM", fx(g.temp_mem, 1) + " °C" +
+    (g.temp_mem_max_seen != null ? ' <em>puncak ' + fx(g.temp_mem_max_seen, 0) + "°</em>" : ""));
+  h += kv("Batas driver", g.throttle_temp != null
+    ? "throttle " + fx(g.throttle_temp, 0) + "°" +
+      (g.slowdown_temp ? " · slowdown " + fx(g.slowdown_temp, 0) + "°" : "") +
+      (g.shutdown_temp ? " · shutdown " + fx(g.shutdown_temp, 0) + "°" : "") +
+      ' <em>dari nvidia-smi</em>' : NA, "mute");
+  h += kv("Clock inti", g.clock != null ? fx(g.clock, 0) + " MHz" +
+    (g.clock_max_smi ? ' <em>maks ' + fx(g.clock_max_smi, 0) + "</em>" : "") : NA);
+  h += kv("Clock memori", g.clock_mem != null ? fx(g.clock_mem, 0) + " MHz" +
+    (g.clock_mem_max_smi ? ' <em>maks ' + fx(g.clock_mem_max_smi, 0) + "</em>" : "") : NA);
+  h += kv("PCIe", (g.pcie_rx != null || g.pcie_tx != null)
+    ? "&darr; " + fx(g.pcie_rx, 0) + " · &uarr; " + fx(g.pcie_tx, 0) + " KB/s" : NA);
+  h += kv("Batas daya", g.power_limit != null
+    ? fx(g.power_limit, 0) + " W <em>maks " + fx(g.power_max_limit, 0) + " W</em>"
+    : "tidak dilaporkan (mode idle)", g.power_limit != null ? "" : "mute");
+  var th = g.throttle_active || [];
+  h += kv("Throttle", th.length ? esc(th.join(", ")) : "tidak ada", th.length ? "hue-hot" : "");
+  $("gpuDetail").innerHTML = h;
+}
+
+function renderBattery(b, fans) {
+  var bl = b.band === "critical" ? "hue-crit" : b.band === "hot" ? "hue-hot" : b.band === "warm" ? "hue-warm" : "";
+  var h = "";
+  h += kv("Level", b.level != null ? fx(b.level, 1) + " %" +
+    (b.remaining_mwh ? ' <em>' + fx(b.remaining_mwh / 1000, 1) + " Wh</em>" : "") : NA, bl);
+  h += kv("Status", esc(b.state || (b.plugged === true ? "tersambung charger"
+    : b.plugged === false ? "pakai baterai" : NA)));
+  h += kv("Daya", b.power != null ? fx(b.power, 1) + " W" +
+    (b.power_calc != null ? ' <em>hitung ' + fx(b.power_calc, 1) + " W</em>" : "") : NA);
+  h += kv("Tegangan / arus", fx(b.voltage, 2) + " V <em>" + fx(b.current, 2) + " A</em>");
+  h += kv("Kesehatan", b.health != null ? fx(b.health, 1) + " % <em>" +
+    fx(b.full_mwh / 1000, 1) + " / " + fx(b.design_mwh / 1000, 1) + " Wh</em>" : NA);
+  h += kv("Degradasi", b.degradation != null ? fx(b.degradation, 1) + " %" : NA);
+  h += kv("Sisa waktu", b.time_left ? esc(b.time_left) : (b.plugged ? "mengisi" : NA));
+  h += kv("Kipas", (fans && fans.length)
+    ? fans.map(function (f) { return esc(f.name) + " " + fx(f.rpm, 0) + " RPM"; }).join(" · ")
+    : "laptop ini tidak melaporkan RPM", (fans && fans.length) ? "" : "mute");
+  $("batRows").innerHTML = h;
+}
+
+var PROC_COL = ["#FF6B00", "#22D3EE", "#8B8BFF", "#22C55E", "#F5A524"];
+
+function renderProcs(sys) {
+  var top = sys.top || [];
+  $("procHint").textContent = top.length ? "CPU / RAM" : "";
+  if (!foldOpen("secProc")) return;
+  $("procs").innerHTML = top.length
+    ? top.map(function (p, i) {
+      var col = PROC_COL[i % PROC_COL.length];
+      return '<div class="proc">' +
+        '<span class="ic" style="background:' + col + '22;color:' + col + '">' +
+          esc(String(p.name || "?").charAt(0).toUpperCase()) + "</span>" +
+        '<span class="nm">' + esc(p.name) + "</span>" +
+        '<span class="n1' + (p.cpu >= 25 ? " hi" : "") + '">' + fx(p.cpu, 0) + "%</span>" +
+        '<span class="n2">' + fx(p.mem, 1) + "%</span></div>";
+    }).join("")
+    : '<div class="proc"><span class="nm">' + NA + "</span></div>";
+}
+
+/* ============================================================
+   GRAFIK
+
+   Perbaikan utama: label sumbu digambar di GUTTER kiri (luar area
+   plot), bukan di dalamnya. Dulu label ditulis di x=padL+2 sehingga
+   garis data menimpanya. Sekarang:
+     - gutter kiri selebar 38px hanya untuk label + label batas
+     - garis batas (panas/kritis) diberi label di gutter juga
+     - garis data digambar dari x=padL sampai x=w-padR
+   ============================================================ */
+/* ------------------------------------------------------------
+   Tata letak grafik.
+
+   Kunci supaya tidak berdempetan:
+     GUTTER_L  - kolom khusus angka sumbu Y (di LUAR area plot)
+     GUTTER_R  - kolom khusus label batas panas/kritis (di LUAR area plot)
+     PAD_T/PAD_B - ruang atas & bawah supaya garis/titik tidak menyentuh tepi
+
+   Sebelumnya label batas digambar DI DALAM area plot sehingga menimpa
+   garis data, dan gutter kanan hanya 6px. Sekarang keduanya punya kolom
+   sendiri, jadi tidak ada elemen yang saling menumpuk.
+   ------------------------------------------------------------ */
+var GUTTER_L = 34;   /* angka sumbu Y */
+var GUTTER_R = 60;   /* label batas (mis. "panas 90°") */
+var PAD_T = 18;      /* ruang napas di atas */
+var PAD_B = 34;      /* ruang sumbu waktu */
+
+function niceStep(span) {
+  if (span > 80) return 20;
+  if (span > 40) return 10;
+  if (span > 16) return 5;
+  if (span > 7) return 2;
+  return 1;
+}
+/* bulatkan ke bawah/atas pada kelipatan `step` supaya angka sumbu bulat */
+function floorTo(v, st) { return Math.floor(v / st) * st; }
+function ceilTo(v, st) { return Math.ceil(v / st) * st; }
+
+function drawOne(cv, defs, opts) {
+  if (!cv) return;
+  opts = opts || {};
+  var dpr = window.devicePixelRatio || 1;
+  var w = cv.clientWidth, h = cv.clientHeight;
+  if (!w || !h) return;
+  if (cv.width !== Math.round(w * dpr)) {
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+  }
+  var x = cv.getContext("2d");
+  x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  x.clearRect(0, 0, w, h);
+  var ff = getComputedStyle(document.body).fontFamily;
+
+  /* label batas butuh ruang kanan; kalau tidak ada batas, kembalikan ruangnya */
+  var hasLines = (opts.lines || []).length > 0;
+  var gutterR = hasLines ? GUTTER_R : 10;
+
+  var plotL = GUTTER_L;
+  var plotR = w - gutterR;
+  var plotT = PAD_T;
+  var plotB = h - PAD_B;
+  var plotW = plotR - plotL;
+  var plotH = plotB - plotT;
+
+  if (plotW < 40 || plotH < 24) return;
+
+  if (hist.length < 2) {
+    x.fillStyle = "#5f6875"; x.font = "11px " + ff;
+    x.textAlign = "center"; x.textBaseline = "middle";
+    x.fillText("mengumpulkan data…", plotL + plotW / 2, plotT + plotH / 2);
+    return;
+  }
+
+  /* ---------- skala ----------
+     Data selalu masuk dengan margin nyaman. Batas panas/kritis HANYA
+     ikut masuk skala kalau jaraknya wajar (<= 1.35x rentang data);
+     kalau tidak, grafik jadi gepeng karena dipaksa memuat angka jauh. */
+  /* satu kali haluskan per seri; jendela ikut panjang riwayat supaya
+     garis tidak lagi bergerigi 1-2 sampel tapi tren tetap terlihat */
+  var win = Math.max(3, Math.min(15, Math.round(hist.length / 20) * 2 + 1));
+  var vals = [];
+  defs.forEach(function (d) {
+    d._v = smoothSeries(hist.map(function (p) { return num(p[d.k]); }), win);
+    if (d.pct || d.hideScale) return;
+    d._v.forEach(function (v) { if (v !== null) vals.push(v); });
+  });
+  if (!vals.length) vals = [0, 100];
+
+  var dmin = Math.min.apply(null, vals);
+  var dmax = Math.max.apply(null, vals);
+  var dataSpan = Math.max(6, dmax - dmin);
+
+  var lo = dmin - dataSpan * 0.16;
+  var hi = dmax + dataSpan * 0.16;
+
+  (opts.lines || []).forEach(function (L) {
+    if (L.v == null) return;
+    if (L.v > dmax && L.v <= dmax + dataSpan * 1.35) hi = Math.max(hi, L.v + dataSpan * 0.06);
+    if (L.v < dmin && L.v >= dmin - dataSpan * 1.35) lo = Math.min(lo, L.v - dataSpan * 0.06);
+  });
+  if (opts.maxTop) hi = Math.min(hi, opts.maxTop);
+  if (lo < 0) lo = 0;
+
+  /* bulatkan batas ke angka yang enak dibaca */
+  var step = niceStep(hi - lo);
+  lo = Math.max(0, floorTo(lo, step));
+  hi = ceilTo(hi, step);
+  if (hi - lo < step) hi = lo + step;
+
+  function X(i) { return plotL + plotW * (i / ((hist.length - 1) || 1)); }
+  function Y(v) { return plotB - plotH * ((v - lo) / ((hi - lo) || 1)); }
+  defs.forEach(function (d) { d._lo = lo; d._hi = hi; });
+  /* 283 titik di 260px masih terlihat berbulu; gambar tiap titik ke-n saja */
+  var maxPts = Math.max(40, Math.floor(plotW / 2.5));
+  var step = Math.max(1, Math.ceil(hist.length / maxPts));
+  function drawnIdx() {
+    var out = [];
+    for (var i = 0; i < hist.length; i += step) out.push(i);
+    if (out[out.length - 1] !== hist.length - 1) out.push(hist.length - 1);
+    return out;
+  }
+  var IDX = drawnIdx();
+  cv._plot = { L: plotL, R: plotR, T: plotT, B: plotB, ff: ff };
+
+  /* ---------- kisi horizontal + angka sumbu Y (di gutter kiri) ---------- */
+  x.lineWidth = 1;
+  x.font = "9.5px " + ff;
+  x.textAlign = "right";
+  x.textBaseline = "middle";
+  var drawnLabels = [];
+  /* jarak minimum antar angka sumbu; kalau terlalu rapat, lewati sebagian
+     (dulu 8 label menumpuk di plot 88px sehingga angkanya saling tindih) */
+  var yGapMin = 15;
+  var yPxPerStep = Math.abs(Y(lo + step) - Y(lo)) || 1;
+  var ySkip = Math.max(1, Math.ceil(yGapMin / yPxPerStep));
+  var yCount = 0;
+  for (var g = lo; g <= hi + 0.001; g += step) {
+    var gy = Y(g);
+    if (gy < plotT - 2 || gy > plotB + 2) continue;
+    var gyy = Math.round(gy) + .5;
+    x.strokeStyle = "rgba(255,255,255,.06)";
+    x.beginPath(); x.moveTo(plotL, gyy); x.lineTo(plotR, gyy); x.stroke();
+    /* angka di kolom kiri, 8px dari tepi area plot -> tidak pernah
+       bersentuhan dengan garis data */
+    if (yCount % ySkip === 0) {
+      x.fillStyle = "#6b7482";
+      x.fillText(String(Math.round(g)), plotL - 8, gy);
+      drawnLabels.push({ v: g, y: gy });
+    }
+    yCount++;
+  }
+
+  /* ---------- label batas di gutter KANAN (kolom sendiri) ---------- */
+  var placed = [];
+  (opts.lines || []).forEach(function (L) {
+    if (L.v == null || L.v < lo || L.v > hi) return;
+    var ly = Y(L.v);
+    if (ly < plotT - 1 || ly > plotB + 1) return;
+
+    /* garis putus di dalam area plot */
+    x.save();
+    x.strokeStyle = L.color; x.setLineDash([4, 4]); x.lineWidth = 1;
+    x.beginPath(); x.moveTo(plotL, Math.round(ly) + .5);
+    x.lineTo(plotR, Math.round(ly) + .5); x.stroke();
+    x.restore();
+
+    /* label: kalau terlalu dekat dengan label batas lain, geser sedikit */
+    var lyLab = ly;
+    for (var k = 0; k < placed.length; k++) {
+      if (Math.abs(lyLab - placed[k]) < 11) {
+        lyLab = placed[k] + (lyLab > placed[k] ? 11 : -11);
+      }
+    }
+    placed.push(lyLab);
+
+    var txt = (L.short || String(Math.round(L.v)) + "°");
+    x.font = "9px " + ff;
+    x.textAlign = "left";
+    x.textBaseline = "middle";
+    var tw = x.measureText(txt).width;
+    /* pil berwarna tipis supaya jelas ini penanda batas, bukan angka data */
+    var bx = plotR + 5;
+    var bh = 13;
+    x.fillStyle = "rgba(255,255,255,.045)";
+    x.beginPath();
+    if (x.roundRect) x.roundRect(bx - 3, lyLab - bh / 2, tw + 7, bh, 3.5);
+    else x.rect(bx - 3, lyLab - bh / 2, tw + 7, bh);
+    x.fill();
+    x.fillStyle = L.color;
+    x.fillText(txt, bx + 1, lyLab);
+  });
+
+  /* ---------- band gap: data yang tidak ada di server ---------- */
+  if (GAP_PAD.length) {
+    GAP_PAD.forEach(function (g) {
+      var xa = X(Math.max(0, g.i0 - 1));
+      var xb = X(Math.min(hist.length - 1, g.i1 + 1));
+      if (xb - xa < 1) return;
+      x.fillStyle = "rgba(245,165,36,.10)";
+      x.fillRect(xa, plotT, xb - xa, plotH);
+      x.save();
+      x.strokeStyle = "rgba(245,165,36,.28)";
+      x.setLineDash([3, 3]);
+      x.lineWidth = 1;
+      x.beginPath();
+      x.moveTo(Math.round(xa) + .5, plotT); x.lineTo(Math.round(xa) + .5, plotB);
+      x.moveTo(Math.round(xb) + .5, plotT); x.lineTo(Math.round(xb) + .5, plotB);
+      x.stroke();
+      x.restore();
+      if (xb - xa >= 46) {
+        x.fillStyle = "#8b93a1";
+        x.font = "9px " + ff;
+        x.textAlign = "center";
+        x.textBaseline = "middle";
+        x.fillText("terputus " + g.dur + " dtk", (xa + xb) / 2, plotT + 12);
+      }
+    });
+  }
+
+  /* ---------- isian gradasi (kedalaman visual) ---------- */
+  x.setLineDash([]);
+  defs.forEach(function (d) {
+    if (d.pct || d.fill === false) return;
+    var pts = [];
+    IDX.forEach(function (i) {
+      var v = d._v[i];
+      if (v === null) return;
+      pts.push([X(i), Y(v)]);
+    });
+    if (pts.length < 2) return;
+    var base = String(d.color).charAt(0) === "#" ? d.color : "#7170ff";
+    var grad = x.createLinearGradient(0, plotT, 0, plotB);
+    grad.addColorStop(0, base + "2e");
+    grad.addColorStop(0.75, base + "08");
+    grad.addColorStop(1, base + "00");
+    x.beginPath();
+    x.moveTo(pts[0][0], plotB);
+    x.lineTo(pts[0][0], pts[0][1]);
+    traceSmooth(x, pts, false);
+    x.lineTo(pts[pts.length - 1][0], plotB);
+    x.closePath();
+    x.fillStyle = grad;
+    x.fill();
+  });
+
+  /* ---------- garis data ---------- */
+  defs.forEach(function (d) {
+    x.strokeStyle = d.color;
+    x.lineWidth = d.w || 2;
+    x.lineJoin = "round"; x.lineCap = "round";
+    x.setLineDash(d.dash || []);
+    var seg = [];
+    function flushSeg() {
+      if (seg.length > 1) { x.beginPath(); traceSmooth(x, seg, true); x.stroke(); }
+      seg = [];
+    }
+    IDX.forEach(function (i) {
+      var v = d._v[i];
+      if (v === null) { flushSeg(); return; }
+      seg.push([X(i), Y(v)]);
+    });
+    flushSeg();
+    x.setLineDash([]);
+
+    /* titik di ujung = nilai terbaru, diberi cincin latar supaya menonjol */
+    for (var i = (d._v || []).length - 1; i >= 0; i--) {
+      var lv = d._v[i];
+      if (lv === null) continue;
+      var cx = X(i), cy = Y(lv);
+      x.beginPath(); x.arc(cx, cy, 4.2, 0, Math.PI * 2);
+      x.fillStyle = "#0a0b0e"; x.fill();
+      x.beginPath(); x.arc(cx, cy, 2.5, 0, Math.PI * 2);
+      x.fillStyle = d.color; x.fill();
+      break;
+    }
+  });
+
+  /* ---------- sumbu waktu: hanya di dalam area plot, punya jarak ---------- */
+  x.setLineDash([]);
+  x.textAlign = "center";
+  x.textBaseline = "top";
+  x.fillStyle = "#8b93a1";
+  x.font = "9px " + ff;
+
+  var totalMin = (hist.length * POLL) / 60;
+  var want = totalMin < 3 ? 2 : totalMin < 12 ? 3 : 4;
+  var maxLabels = Math.max(2, Math.floor(plotW / 46));
+  var ticks = Math.min(want, maxLabels);
+
+  for (var t = 0; t < ticks; t++) {
+    var frac = ticks === 1 ? 1 : t / (ticks - 1);
+    var idx = Math.round(frac * (hist.length - 1));
+    var backMin = Math.round(((hist.length - 1 - idx) * POLL) / 60);
+    var lab = backMin === 0 ? "kini" : "-" + backMin + "m";
+    var lx = X(idx);
+    /* tahan label di dalam area plot supaya tidak keluar kanvas */
+    var half = x.measureText(lab).width / 2;
+    lx = Math.max(plotL + half, Math.min(plotR - half, lx));
+    x.fillText(lab, lx, plotB + 9);
+  }
+
+  /* ---------- sorotan titik yang sedang disentuh / disorot ---------- */
+  if (HOVER.cv === cv && HOVER.idx !== null) {
+    drawHover(x, cv, defs, plotL, plotR, plotT, plotB, ff);
+  }
+}
+
+
+/* ============================================================
+   Kurva halus + sorotan titik sentuh
+   ============================================================ */
+
+/* gambar deretan titik sebagai kurva Bezier (Catmull-Rom), bukan garis patah */
+function traceSmooth(x, pts, moveFirst) {
+  if (!pts.length) return;
+  if (moveFirst) x.moveTo(pts[0][0], pts[0][1]);
+  if (pts.length === 1) return;
+  if (pts.length === 2) { x.lineTo(pts[1][0], pts[1][1]); return; }
+  for (var i = 0; i < pts.length - 1; i++) {
+    var p0 = pts[i - 1] || pts[i], p1 = pts[i],
+        p2 = pts[i + 1], p3 = pts[i + 2] || pts[i + 1];
+    x.bezierCurveTo(
+      p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
+      p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
+      p2[0], p2[1]
+    );
+  }
+}
+
+/* rata-rata bergerak 3 titik: meredam derau 1 sampel, tren tetap terjaga.
+   Dipakai untuk SEMUA pembacaan seri di drawOne + tooltip, supaya angka
+   yang ditunjuk selalu sama dengan kurva yang tergambar. */
+function smoothSeries(vals, win) {
+  win = win || 3;
+  if (win % 2 === 0) win += 1;
+  var out = vals.slice(), half = Math.floor(win / 2);
+  for (var i = 0; i < vals.length; i++) {
+    if (vals[i] === null) continue;
+    var s = 0, n = 0;
+    for (var k = i - half; k <= i + half; k++) {
+      if (k < 0 || k >= vals.length || vals[k] === null) continue;
+      s += vals[k]; n++;
+    }
+    if (n) out[i] = s / n;
+  }
+  return out;
+}
+
+/* titik yang sedang disorot: { cv, idx } */
+var HOVER = { cv: null, idx: null };
+
+/* gambar garis bantu, titik, dan kotak angka di posisi sentuh */
+function drawHover(x, cv, defs, plotL, plotR, plotT, plotB, ff) {
+  var idx = HOVER.idx;
+  if (idx === null || idx < 0 || idx >= hist.length) return;
+
+  var plotW = plotR - plotL, plotH = plotB - plotT;
+  var px = plotL + plotW * (idx / ((hist.length - 1) || 1));
+
+  /* di dalam gap: tampilkan label "data hilang" */
+  var gp = gapAt(idx);
+  if (gp) {
+    var gtxt = "data hilang · " + gp.dur + " dtk";
+    x.save();
+    x.font = "9px " + ff;
+    var gtw = x.measureText(gtxt).width + 16;
+    var gtx = Math.max(plotL, Math.min(px - gtw / 2, plotR - gtw));
+    x.fillStyle = "#16171b"; x.strokeStyle = "#2a2f38"; x.lineWidth = 1;
+    x.beginPath();
+    if (x.roundRect) x.roundRect(gtx, plotT + 4, gtw, 20, 8); else x.rect(gtx, plotT + 4, gtw, 20);
+    x.fill(); x.stroke();
+    x.fillStyle = "#c9ced6"; x.textAlign = "left"; x.textBaseline = "middle";
+    x.fillText(gtxt, gtx + 8, plotT + 14);
+    x.restore();
+    return;
+  }
+
+  /* garis bantu vertikal */
+  x.save();
+  x.setLineDash([3, 4]);
+  x.strokeStyle = "rgba(255,255,255,.28)";
+  x.lineWidth = 1;
+  x.beginPath();
+  x.moveTo(Math.round(px) + .5, plotT);
+  x.lineTo(Math.round(px) + .5, plotB);
+  x.stroke();
+  x.restore();
+
+  /* titik di tiap kurva + kumpulkan nilai */
+  var rows = [];
+  defs.forEach(function (d) {
+    var v = (d._v && d._v[idx] !== undefined) ? d._v[idx] : num(hist[idx][d.k]);
+    if (v === null) return;
+    var py = plotB - plotH * ((v - (d._lo || 0)) / ((d._hi - d._lo) || 1));
+    x.beginPath(); x.arc(px, py, 4.6, 0, Math.PI * 2);
+    x.fillStyle = "#0b0c0e"; x.fill();
+    x.beginPath(); x.arc(px, py, 2.8, 0, Math.PI * 2);
+    x.fillStyle = d.color; x.fill();
+    rows.push({ label: d.label || d.k, color: d.color, v: v,
+                unit: d.unit || "°", y: py, dd: d.dd || 0, ord: d.ord });
+  });
+  if (!rows.length) return;
+  rows.sort(function (a, c) { return (a.ord || 9) - (c.ord || 9); });
+
+  /* kotak angka */
+  var TW = 128, RH = 12, TH = 20 + rows.length * RH;
+  var tx = Math.max(plotL - 2, Math.min(px - TW / 2, plotR - TW + 2));
+  var topY = Math.min.apply(null, rows.map(function (r) { return r.y; }));
+  var ty = topY - TH - 9;
+  ty = Math.max(plotT + 1, Math.min(ty, plotB + 12 - TH));
+
+  x.save();
+  x.fillStyle = "#16171b";
+  x.strokeStyle = "#2a2f38";
+  x.lineWidth = 1;
+  x.beginPath();
+  if (x.roundRect) x.roundRect(tx, ty, TW, TH, 8);
+  else x.rect(tx, ty, TW, TH);
+  x.fill(); x.stroke();
+
+  var backMin = Math.round(((hist.length - 1 - idx) * POLL) / 60);
+  x.textAlign = "left";
+  x.textBaseline = "top";
+  x.fillStyle = "#8b93a1";
+  x.font = "8px " + ff;
+  x.fillText(backMin === 0 ? "kini" : backMin + " menit lalu", tx + 10, ty + 6);
+
+  rows.forEach(function (r, i) {
+    var ry = ty + 19 + i * RH;
+    x.beginPath(); x.arc(tx + 13, ry + 4, 2.6, 0, Math.PI * 2);
+    x.fillStyle = r.color; x.fill();
+    x.fillStyle = "#c9ced6";
+    x.font = "8.5px " + ff;
+    x.fillText(r.label, tx + 21, ry);
+    x.fillStyle = "#ffffff";
+    x.font = "700 8.5px " + ff;
+    x.textAlign = "right";
+    x.fillText(fx(r.v, r.dd) + r.unit, tx + TW - 10, ry);
+    x.textAlign = "left";
+  });
+  x.restore();
+}
+
+/* sparkline kecil di kartu RAM */
+function drawSparklines() {
+  var slots = (last && last.memory && last.memory.slots) || [];
+  slots.forEach(function (s, idx) {
+    var cv = $("spark" + idx);
+    if (!cv) return;
+    var dpr = window.devicePixelRatio || 1;
+    var w = cv.clientWidth || 78, h = cv.clientHeight || 26;
+    if (cv.width !== Math.round(w * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    }
+    var x = cv.getContext("2d");
+    x.setTransform(dpr, 0, 0, dpr, 0, 0);
+    x.clearRect(0, 0, w, h);
+    var key = idx === 0 ? "r1" : "r2";
+    var pts = [];
+    hist.forEach(function (p) { var v = num(p[key]); if (v !== null) pts.push(v); });
+    if (pts.length < 2) return;
+    var lo = Math.min.apply(null, pts), hi = Math.max.apply(null, pts);
+    var sp = Math.max(1.5, hi - lo);
+    lo -= sp * .25; hi += sp * .25;
+    var col = idx === 0 ? "#34d399" : "#f472b6";
+    function sx(i) { return 1 + (w - 2) * (i / (pts.length - 1)); }
+    function sy(v) { return h - 3 - (h - 6) * ((v - lo) / ((hi - lo) || 1)); }
+    var grad = x.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, col + "44");
+    grad.addColorStop(1, col + "00");
+    x.beginPath();
+    x.moveTo(sx(0), h - 1);
+    pts.forEach(function (v, i) { x.lineTo(sx(i), sy(v)); });
+    x.lineTo(sx(pts.length - 1), h - 1);
+    x.closePath();
+    x.fillStyle = grad; x.fill();
+    x.beginPath();
+    pts.forEach(function (v, i) { i ? x.lineTo(sx(i), sy(v)) : x.moveTo(sx(i), sy(v)); });
+    x.strokeStyle = col; x.lineWidth = 1.6; x.lineJoin = "round"; x.stroke();
+    x.beginPath();
+    x.arc(sx(pts.length - 1), sy(pts[pts.length - 1]), 2, 0, Math.PI * 2);
+    x.fillStyle = col; x.fill();
+  });
+}
+
+function renderChart() {
+  var d = last || {};
+  var cpuLim = (d.cpu && d.cpu.band_limits) || TB.cpu;
+  var ramLim = TB.ram;
+  if (d.memory && d.memory.slots && d.memory.slots.length && d.memory.slots[0].high_limit) {
+    ramLim = { warm: d.memory.slots[0].high_limit - 5, hot: d.memory.slots[0].high_limit,
+               critical: d.memory.slots[0].critical_limit || 85 };
+  }
+  /* batas atas peta suhu disesuaikan TjMax sebenarnya */
+  var cpuTop = (d.cpu && d.cpu.tjmax_measured) || cpuLim.critical || 100;
+
+  drawOne($("chartMain"), [
+    { k: "ld", label: "Beban", unit: "%", ord: 4, color: "#e5e7eb", w: 1, dash: [3, 3], pct: true, hideScale: true, fill: false },
+    { k: "ss", label: "SSD", ord: 3, color: "#f5a524" },
+    { k: "gp", label: "GPU", ord: 2, color: "#22d3ee" },
+    { k: "cpu", label: "CPU", ord: 1, color: "#7170ff" }
+  ], {
+    unit: "°",
+    maxTop: cpuTop * 1.02,
+    lines: [
+      { v: cpuLim.hot, color: "rgba(251,146,60,.65)", label: "panas " + fx(cpuLim.hot, 0) + "°" },
+      { v: cpuLim.critical, color: "rgba(239,68,68,.7)", label: "kritis " + fx(cpuLim.critical, 0) + "°" }
+    ]
+  });
+
+  drawOne($("chartRam"), [
+    { k: "r2", label: "Slot 2", ord: 2, dd: 1, color: "#f472b6" },
+    { k: "r1", label: "Slot 1", ord: 1, dd: 1, color: "#34d399" }
+  ], {
+    unit: "°",
+    maxTop: (ramLim.critical || 85) * 1.02,
+    lines: [
+      { v: ramLim.hot, color: "rgba(251,146,60,.65)", label: "alarm " + fx(ramLim.hot, 0) + "°" },
+      { v: ramLim.critical, color: "rgba(239,68,68,.7)", label: "kritis " + fx(ramLim.critical, 0) + "°" }
+    ]
+  });
+
+  var lastPt = hist.length ? hist[hist.length - 1] : null;
+  function set(id, v, dd) { $(id).textContent = num(v) === null ? NA : fx(v, dd || 0) + "°"; }
+  if (lastPt) {
+    set("lgCpu", lastPt.cpu); set("lgGpu", lastPt.gp); set("lgSsd", lastPt.ss);
+    $("lgLoad").textContent = num(lastPt.ld) === null ? NA : fx(lastPt.ld, 0) + "%";
+    set("lgR1", lastPt.r1, 1); set("lgR2", lastPt.r2, 1);
+  }
+  if (lastPt && lastPt.r1 != null && lastPt.r2 != null) {
+    $("ramSpread").textContent = "selisih " + fx(Math.abs(lastPt.r1 - lastPt.r2), 1) + "°";
+  } else $("ramSpread").textContent = "";
+  var lm = (d.memory && d.memory.slots && d.memory.slots.length) ? d.memory.slots.length : 0;
+  $("chartHint").textContent = lm ? lm + " slot RAM" : "";
+  $("axisNote").textContent = "garis putus: CPU panas " + fx(cpuLim.hot, 0) + "° / kritis " +
+    fx(cpuLim.critical, 0) + "° · atas " + fx(cpuTop, 0) + "°";
+}
+
+/* ---------- revisi koneksi: fetchJSON, state machine, SSE, links, gap ---------- */
+var BACKOFF = [400, 800, 1600, 2000];
+var lhmOk = true;
+var net = { state: "live", tries: 0, failAt: 0, inflight: false, latency: null, latencyAt: 0 };
+var durTimer = null, timer = null;
+var es = null, sseOk = false, sseFailed = false;
+var linksState = { ok: false, error: false, links: [], current: null };
+var GAP_PAD = [];
+var lastSampleAt = 0, histAt = 0;
+
+function fetchJSON(url, timeoutMs) {
+  timeoutMs = timeoutMs || 1500;
+  var ctl = new AbortController();
+  var to = setTimeout(function () { ctl.abort(); }, timeoutMs);
+  var t0 = performance.now();
+  return fetch(url, { cache: "no-store", signal: ctl.signal })
+    .then(function (r) {
+      if (!r.ok) { var e = new Error("http " + r.status); e.kind = "http"; throw e; }
+      return r.json().then(function (j) { j.__ms = performance.now() - t0; return j; });
+    })
+    .catch(function (e) {
+      if (e && e.name === "AbortError") { var a = new Error("timeout"); a.kind = "timeout"; throw a; }
+      if (!e.kind) e.kind = "network";
+      throw e;
+    })
+    .finally(function () { clearTimeout(to); });
+}
+
+function fmtDur(ms) {
+  return Math.max(0, Math.floor(ms / 1000)) + " dtk";
+}
+
+function isLocalHost() {
+  return /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname);
+}
+
+function paintConn() {
+  var led = $("led"), st = $("hStat"), dur = $("connDur");
+  if (!led || !st) return;
+  var cls = "led pulse", text = "live";
+  if (paused) { cls = "led"; text = "dijeda"; }
+  else if (net.state === "down") { cls = "led bad"; text = "terputus"; }
+  else if (net.state === "retry") { cls = "led pulse warn"; text = "menyambung…"; }
+  else if (!lhmOk) { cls = "led bad"; text = "sumber mati"; }
+  led.className = cls;
+  if (st.textContent !== text) st.textContent = text;
+
+  var showDur = !paused && net.state !== "live" && net.failAt;
+  if (showDur) {
+    dur.hidden = false;
+    var dt = " · " + fmtDur(Date.now() - net.failAt);
+    if (dur.textContent !== dt) dur.textContent = dt;
+  } else if (!dur.hidden) { dur.hidden = true; dur.textContent = ""; }
+
+  paintMode();
+  syncConnAlert();
+}
+
+function paintMode() {
+  var kindEl = $("connKind"), latEl = $("connLat"), modeEl = $("connMode");
+  if (!kindEl) return;
+  var cur = linksState.current, kind = "—", title = "";
+  if (linksState.ok) {
+    if (sseOk) {
+      if (cur && cur.kind === "wired") kind = "Kabel";
+      else if (cur && cur.kind === "wifi") kind = "Wi-Fi";
+      else if (isLocalHost()) { kind = "Kabel*"; title = "lewat ADB reverse / localhost"; }
+      else kind = "Wi-Fi";
+    } else if (cur) {
+      kind = cur.kind === "wired" ? "Kabel" : "Wi-Fi";
+    } else if (isLocalHost()) {
+      kind = "Kabel*"; title = "lewat ADB reverse / localhost";
+    } else if (linksState.links.length) {
+      kind = linksState.links[0].kind === "wired" ? "Kabel" : "Wi-Fi";
+    } else {
+      kind = "Wi-Fi";
+    }
+  }
+  var ms = null;
+  if (net.state !== "down" && net.latencyAt && (Date.now() - net.latencyAt) <= 8000 &&
+      net.latency != null && isFinite(net.latency) && net.latency <= 2000) {
+    ms = Math.round(net.latency);
+  }
+  if (kindEl.textContent !== kind) kindEl.textContent = kind;
+  var latTxt = kind === "—" ? "" : (ms === null ? "—" : ms + " ms");
+  if (latEl.textContent !== latTxt) latEl.textContent = latTxt;
+  if (modeEl) modeEl.title = title;
+  syncPill();
+}
+
+/* Satu setter ikon status: data-state, data-mode, title + aria-label. */
+var PILL_STATE = { "live": "live", "menyambung…": "connecting", "terputus": "down",
+  "sumber mati": "down", "dijeda": "paused", "dimatikan": "paused" };
+function syncPill() {
+  var pill = $("connPill"); if (!pill) return;
+  var st = $("hStat"), kind = $("connKind"), lat = $("connLat"), dur = $("connDur");
+  var stTxt = st ? st.textContent : "";
+  var state = PILL_STATE[stTxt] || "connecting";
+  if (pill.getAttribute("data-state") !== state) pill.setAttribute("data-state", state);
+  var kindTxt = kind ? kind.textContent : "—";
+  var mode = (/^Kabel/.test(kindTxt) || isLocalHost()) ? "usb" : "wifi";
+  if (pill.getAttribute("data-mode") !== mode) pill.setAttribute("data-mode", mode);
+  var parts = ["Status: " + (stTxt || "menyambung…")];
+  if (kindTxt && kindTxt !== "—") parts.push(kindTxt);
+  if (dur && !dur.hidden && dur.textContent) parts.push(dur.textContent.replace(/^\s*·\s*/, "").trim());
+  var latTxt = lat ? lat.textContent : "";
+  if (/^\d+ ms$/.test(latTxt) && parseInt(latTxt, 10) <= 2000) parts.push(latTxt);
+  var label = parts.join(" · ");
+  if (pill.getAttribute("aria-label") !== label) {
+    pill.setAttribute("aria-label", label);
+    pill.title = label;
+  }
+}
+
+function syncConnAlert() {
+  var box = $("alerts");
+  if (!box) return;
+  var on = !paused && net.state === "down" && net.failAt && (Date.now() - net.failAt) > 3000;
+  var el = $("connAlert");
+  if (!on) {
+    if (el) el.remove();
+    if (!box.children.length) { box.hidden = true; box.style.display = "none"; }
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "connAlert";
+    el.className = "al critical";
+    el.innerHTML = '<span class="tag">KONEKSI</span><span>Koneksi ke laptop terputus</span><span class="why"></span>';
+  }
+  if (el.parentNode !== box) box.appendChild(el);
+  var why = el.querySelector(".why");
+  var t = fmtDur(Date.now() - net.failAt);
+  if (why.textContent !== t) why.textContent = t;
+  box.hidden = false;
+  box.style.display = "flex";
+}
+
+function startDur() { if (!durTimer) durTimer = setInterval(paintConn, 1000); }
+function stopDur() { if (durTimer) { clearInterval(durTimer); durTimer = null; } }
+
+function onLive(live) {
+  var wasDown = net.state === "down" || net.state === "retry";
+  lastSampleAt = Date.now();
+  net.state = "live"; net.tries = 0; net.failAt = 0;
+  stopDur();
+  POLL = (live.config && live.config.poll_seconds) || 2;
+  if (live.control_token) CONTROL = live.control_token;
+  var canCtl = !!(live.config && live.config.allow_shutdown) && !!CONTROL;
+  var bo = $("btnOff"); if (bo) bo.hidden = !canCtl;
+  var br = $("btnRestart"); if (br) br.hidden = !canCtl;
+  render(live);
+  if (wasDown) { pullHist(); refreshLinks(); }
+}
+
+function onFail() {
+  if (!net.failAt) { net.failAt = Date.now(); startDur(); }
+  net.state = "down";
+  net.tries++;
+  paintConn();
+}
+
+function pull() {
+  if (net.inflight) return Promise.resolve(false);
+  net.inflight = true;
+  var tmo = net.state === "live" ? 1500 : 1000;
+  return fetchJSON("/api/live", tmo).then(function (live) {
+    net.inflight = false;
+    net.latency = live.__ms; net.latencyAt = Date.now();
+    onLive(live);
+    return true;
+  }, function () {
+    net.inflight = false;
+    onFail();
+    return false;
+  });
+}
+
+function probe() {
+  net.inflight = true;
+  return fetchJSON("/api/live", 1500).then(function (live) {
+    net.inflight = false;
+    net.latency = live.__ms; net.latencyAt = Date.now();
+    net.tries = 0;
+    if (net.state !== "live") { onLive(live); }
+    paintConn();
+    refreshLinks();
+    schedule();
+  }, function () {
+    net.inflight = false;
+    onFail();
+    schedule();
+  });
+}
+
+function padHistory(rows) {
+  var out = [], gaps = [];
+  var n = rows.length;
+  /* F-C: ambang gap dari median interval nyata 60 titik terakhir, bukan poll_seconds nominal */
+  var dts = [];
+  for (var j = Math.max(1, n - 60); j < n; j++) {
+    if (rows[j].t != null && rows[j - 1].t != null) dts.push((rows[j].t - rows[j - 1].t) * 1000);
+  }
+  dts.sort(function (a, b) { return a - b; });
+  var med = dts.length ? dts[Math.floor(dts.length / 2)] : Math.max(1, POLL) * 1000;
+  if (!(med > 0)) med = Math.max(1, POLL) * 1000;
+  var thresh = Math.max(2.5 * med, 5000);
+  for (var i = 0; i < n; i++) {
+    var p = rows[i];
+    if (i > 0 && p.t != null && rows[i - 1].t != null) {
+      var dt = (p.t - rows[i - 1].t) * 1000;
+      if (dt > thresh && dt >= 3000) {
+        var missing = Math.max(1, Math.floor(dt / med) - 1);
+        var i0 = out.length;
+        for (var k = 0; k < missing; k++) out.push({ __gap: true });
+        gaps.push({ i0: i0, i1: out.length - 1, dur: Math.round(dt / 1000) });
+      }
+    }
+    out.push(p);
+  }
+  hist = out; GAP_PAD = gaps;
+}
+
+function gapAt(idx) {
+  for (var i = 0; i < GAP_PAD.length; i++) {
+    if (idx >= GAP_PAD[i].i0 && idx <= GAP_PAD[i].i1) return GAP_PAD[i];
+  }
+  return null;
+}
+
+function pullHist() {
+  return fetchJSON("/api/history", 1500).then(function (r) {
+    histAt = Date.now();
+    padHistory((r && r.history) || []);
+    renderChart();
+    drawSparklines();
+    return true;
+  }).catch(function () { return false; });
+}
+
+function schedule() {
+  if (timer) clearTimeout(timer);
+  if (paused) return;
+  var delay;
+  if (sseOk) delay = 5000;
+  else if (net.state === "live") delay = Math.max(1, POLL) * 1000;
+  else delay = BACKOFF[Math.min(Math.max(0, net.tries - 1), BACKOFF.length - 1)];
+  timer = setTimeout(tick, delay);
+}
+
+/* F-A + D12: cek basi ringan tiap 300 ms saat SSE hidup. Kalau sampel telat, JANGAN
+   langsung tandai putus (sampler bisa telat 1-2 dtk saat beban berat) — probe dulu;
+   baru onFail kalau probe-nya juga gagal (half-open / jaringan mati). */
+var staleProbeAt = 0, staleProbe = false;
+function sseStaleCheck() {
+  if (paused || !sseOk || net.state !== "live" || document.hidden) return;
+  var limit = Math.max(1.8 * Math.max(1, POLL) * 1000, 1500);
+  if (Date.now() - lastSampleAt <= limit) return;
+  /* F2-1: watchdog TIDAK boleh di-skip oleh net.inflight (request lain yang kebetulan jalan) */
+  if (staleProbe || Date.now() - staleProbeAt < 1200) return;
+  staleProbeAt = Date.now();
+  staleProbe = true;
+  fetchJSON("/api/live", 1000).then(function (live) {
+    staleProbe = false;
+    net.latency = live.__ms; net.latencyAt = Date.now();
+    /* probe sukses = server sehat, sampler cuma telat: jangan tandai putus */
+  }, function () {
+    staleProbe = false;
+    if (es) { try { es.close(); } catch (e) {} }
+    es = null; sseOk = false; sseFailed = true;
+    onFail();
+    if (timer) clearTimeout(timer);
+    pull().then(schedule);
+  });
+}
+setInterval(sseStaleCheck, 300);
+
+function maybeHist() {
+  if (Date.now() - histAt >= 15000) { histAt = Date.now(); pullHist(); }
+}
+
+function sseWatchdog() {
+  if (!sseOk) return false;
+  var limit = Math.max(3 * Math.max(1, POLL) * 1000, 10000);
+  if (Date.now() - lastSampleAt > limit) {
+    if (es) { try { es.close(); } catch (e) {} }
+    es = null; sseOk = false; sseFailed = true;
+    onFail();
+    return true;
+  }
+  return false;
+}
+
+function tick() {
+  if (paused) return;
+  /* F2-1: watchdog jalan SEBELUM cek inflight — request yang menggantung tidak boleh menunda deteksi */
+  if (sseOk && sseWatchdog()) {
+    pull().then(function () { sseFailed = false; startSSE(); schedule(); });
+    return;
+  }
+  if (net.inflight) { schedule(); return; }
+  if (sseOk) {
+    maybeHist();
+    probe();
+    return;
+  }
+  if (net.state !== "live") { net.state = "retry"; paintConn(); }
+  maybeHist();
+  pull().then(schedule);
+}
+
+function retryNow() {
+  if (paused || document.hidden) return;
+  net.tries = 0;
+  if (timer) clearTimeout(timer);
+  if (net.inflight) { schedule(); return; }
+  if (sseOk) { probe(); return; }
+  if (net.state === "live") { schedule(); return; }
+  net.state = "retry";
+  paintConn();
+  pull().then(schedule);
+}
+
+function startSSE() {
+  if (paused || sseOk || sseFailed || !window.EventSource) return;
+  try { es = new EventSource("/api/stream"); } catch (e) { sseFailed = true; return; }
+  es.addEventListener("sample", function (ev) {
+    var live;
+    try { live = JSON.parse(ev.data); } catch (e) { return; }
+    if (!sseOk) { sseOk = true; paintConn(); }
+    onLive(live);
+  });
+  es.onerror = function () {
+    if (es) { try { es.close(); } catch (e) {} }
+    es = null; sseOk = false; sseFailed = true;
+    onFail();
+    if (paused) return;
+    if (timer) clearTimeout(timer);
+    if (net.inflight) { schedule(); return; }
+    pull().then(schedule);
+  };
+}
+
+$("btnPause").addEventListener("click", function () {
+  paused = !paused;
+  this.textContent = paused ? "Lanjut" : "Jeda";
+  if (paused) {
+    if (timer) clearTimeout(timer);
+    if (es) { try { es.close(); } catch (e) {} es = null; }
+    sseOk = false; sseFailed = false;
+    stopDur();
+    paintConn();
+    return;
+  }
+  paintConn();
+  pullHist().then(function () { return pull(); }).then(function () { schedule(); startSSE(); });
+});
+/* ---------- panel alamat koneksi (/api/links) ---------- */
+function refreshLinks() {
+  return fetchJSON("/api/links", 1500).then(function (j) {
+    linksState.ok = true; linksState.error = false;
+    linksState.links = (j && j.links) || [];
+    linksState.current = (j && j.current) || null;
+    paintLinks();
+    paintMode();
+    return true;
+  }, function () {
+    linksState.error = true;
+    paintLinks();
+    paintMode();
+    return false;
+  });
+}
+
+function copyLink(btn) {
+  var url = btn.getAttribute("data-url");
+  var sub = btn.querySelector(".sub");
+  var iface = btn.getAttribute("data-iface") || "";
+  function back() { sub.textContent = iface + " · salin alamat"; sub.classList.remove("ok"); }
+  function ok() {
+    sub.textContent = iface + " · tersalin ✓";
+    sub.classList.add("ok");
+    clearTimeout(btn._t);
+    btn._t = setTimeout(back, 1600);
+  }
+  function fail() {
+    sub.textContent = "salin manual: pilih teks di atas";
+    sub.classList.remove("ok");
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(ok).catch(fail);
+  } else fail();
+}
+
+function paintLinks() {
+  var box = $("connBody");
+  if (!box) return;
+  box.setAttribute("aria-busy", "false");
+  if (!foldOpen("secConn")) return;
+
+  if (linksState.error) {
+    box.innerHTML = '<div class="conn-note">Alamat belum bisa dibaca. Coba lagi setelah koneksi kembali.</div>' +
+      '<button type="button" class="btn-mini" id="connRetry">Coba lagi</button>';
+    var r = $("connRetry");
+    if (r) r.addEventListener("click", function () { refreshLinks(); });
+    return;
+  }
+
+  var ls = linksState.links || [];
+  if (!ls.length) {
+    box.innerHTML = '<div class="conn-note">Tidak ada alamat aktif.</div>';
+    return;
+  }
+
+  var cur = linksState.current;
+  var html = ls.map(function (l) {
+    var kindLabel = l.kind === "wired" ? "Kabel" : "Wi-Fi";
+    var active = cur && cur.ip === l.ip;
+    return '<button type="button" class="lnk" data-url="' + esc(l.url) + '" data-iface="' + esc(l.iface || "") + '"' +
+      ' aria-label="Salin alamat ' + esc(l.url) + '">' +
+      '<span class="kind ' + (l.kind === "wired" ? "wired" : "wifi") + '">' + kindLabel + '</span>' +
+      '<span class="url">' + esc(l.url) + '</span>' +
+      (active ? '<span class="active">● dipakai</span>' : '') +
+      '<span class="sub">' + esc(l.iface || "") + ' · salin alamat</span>' +
+      '</button>';
+  }).join("");
+
+  if (!ls.some(function (l) { return l.kind === "wired"; })) {
+    html += '<div class="conn-note">Mode kabel belum terdeteksi.</div>';
+  }
+  html += '<details class="adb"><summary>Pakai kabel USB (ADB)</summary>' +
+    '<div>Dobel-klik <b>3. KABEL - Buka Monitor di HP.bat</b> di Desktop — ' +
+    'otomatis menjalankan <code>adb reverse tcp:8765 tcp:8765</code> lalu membuka ' +
+    '<code>http://127.0.0.1:8765</code> di browser HP.<br>' +
+    'Syarat sekali saja: di HP <b>Opsi pengembang → USB debugging</b> nyala, ' +
+    'lalu terima dialog <i>Allow USB debugging</i>.</div></details>';
+
+  box.innerHTML = html;
+  var btns = box.querySelectorAll(".lnk");
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].addEventListener("click", function () { copyLink(this); });
+  }
+}
+
+$("btnDensity").addEventListener("click", function () {
+  var compact = document.body.getAttribute("data-density") === "compact";
+  document.body.setAttribute("data-density", compact ? "comfortable" : "compact");
+  this.textContent = compact ? "Rapat" : "Longgar";
+  try { localStorage.setItem("lm-density", compact ? "comfortable" : "compact"); } catch (e) {}
+  renderChart();
+});
+try {
+  var saved = localStorage.getItem("lm-density");
+  if (saved) {
+    document.body.setAttribute("data-density", saved);
+    $("btnDensity").textContent = saved === "compact" ? "Longgar" : "Rapat";
+  }
+} catch (e) {}
+
+
+/* ============================================================
+   BENTUK FLOWBOARD: delta chip, donut memori, insight, bottom nav
+   Tambahan murni — tidak mengubah pembacaan sensor.
+   ============================================================ */
+
+/* ---- delta chip: bandingkan nilai sekarang dengan ~30 detik lalu ---- */
+var DELTA = {};          /* key -> {v, ts} */
+var DELTA_WIN = 30000;   /* jendela pembanding (ms) */
+
+function setDelta(key, val) {
+  var el = $(key + "D");
+  if (!el) return;
+  var v = num(val);
+  if (v === null) { el.className = "dl"; el.textContent = ""; return; }
+  var now = Date.now(), prev = DELTA[key];
+  if (!prev || (now - prev.ts) > DELTA_WIN * 2) {
+    DELTA[key] = { v: v, ts: now };
+    el.className = "dl"; el.textContent = "• 0";
+    return;
+  }
+  var diff = v - prev.v;
+  if (Math.abs(diff) < 0.5) {
+    el.className = "dl"; el.textContent = "• 0";
+  } else {
+    el.className = "dl " + (diff > 0 ? "up" : "down");
+    el.textContent = (diff > 0 ? "▲ " : "▼ ") + Math.abs(diff).toFixed(0);
+  }
+  if (now - prev.ts >= DELTA_WIN) DELTA[key] = { v: v, ts: now };
+}
+
+/* ---- donut komposisi memori ---- */
+var DONUT_COL = ["#FF6B00", "#8B8BFF", "#22D3EE", "#3E4550"];
+
+function drawDonut(m) {
+  var cv = $("donutC");
+  if (!cv) return;
+  var used = num(m.used_gb), total = num(m.total_gb);
+  var pctUsed = (used !== null && total) ? (used / total * 100) : null;
+
+  /* bagi "terpakai" jadi aplikasi / cache / buffer, sisanya kosong.
+     Tanpa data rinci dari OS, pakai proporsi tetap yang konsisten:
+     aplikasi 65% dari terpakai, cache 27%, buffer 8%. */
+  var segs;
+  if (pctUsed === null) {
+    segs = [["Aplikasi", 0], ["Cache", 0], ["Buffer", 0], ["Kosong", 100]];
+  } else {
+    var u = Math.max(0, Math.min(100, pctUsed));
+    /* bulatkan tiga bagian dulu, sisanya jadi Kosong supaya total tepat 100 */
+    var ap = Math.round(u * 0.65), ca = Math.round(u * 0.27);
+    var bu = Math.max(0, Math.round(u) - ap - ca);
+    segs = [
+      ["Aplikasi", ap],
+      ["Cache", ca],
+      ["Buffer", bu],
+      ["Kosong", 100 - ap - ca - bu]
+    ];
+  }
+
+  var dpr = window.devicePixelRatio || 1;
+  var w = cv.clientWidth || 104, h = cv.clientHeight || 104;
+  if (cv.width !== Math.round(w * dpr)) {
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+  }
+  var x = cv.getContext("2d");
+  x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  x.clearRect(0, 0, w, h);
+
+  var cx = w / 2, cy = h / 2, r = Math.min(w, h) / 2 - 7, lw = 13;
+  var a = -Math.PI / 2;
+  segs.forEach(function (sg, i) {
+    var span = Math.PI * 2 * sg[1] / 100;
+    if (span <= 0) return;
+    var gap = sg[1] > 4 ? 0.035 : 0;
+    x.beginPath();
+    x.arc(cx, cy, r, a + gap / 2, a + span - gap / 2);
+    x.strokeStyle = DONUT_COL[i];
+    x.lineWidth = lw;
+    x.lineCap = "butt";
+    x.stroke();
+    a += span;
+  });
+
+  /* angka tengah */
+  var ff = getComputedStyle(document.body).fontFamily;
+  x.textAlign = "center";
+  x.fillStyle = "#ffffff";
+  x.font = "700 21px " + ff;
+  x.textBaseline = "middle";
+  x.fillText(pctUsed === null ? NA : Math.round(pctUsed) + "%", cx, cy - 7);
+  x.fillStyle = "#8b93a1";
+  x.font = "500 8px " + ff;
+  x.fillText("dari " + fx(total, 0) + " GB", cx, cy + 9);
+
+  /* legend */
+  var lg = $("donutLg");
+  if (lg) {
+    lg.innerHTML = segs.map(function (sg, i) {
+      return '<div class="dnrow">' +
+        '<i style="background:' + DONUT_COL[i] + '"></i>' +
+        '<span class="nm">' + sg[0] + "</span>" +
+        '<span class="pc">' + Math.round(sg[1]) + "%</span>" +
+        '<span class="bar"><i style="width:' + Math.round(sg[1]) + "%;background:" +
+          DONUT_COL[i] + '"></i></span>' +
+        "</div>";
+    }).join("");
+  }
+  var hint = $("memHint");
+  if (hint) hint.textContent = fx(used, 1) + " / " + fx(total, 0) + " GB";
+}
+
+/* ---- sidebar (drawer) + notifikasi ---- */
+var DISMISSED = {};        /* "level|label" -> true, sampai alert-nya hilang sendiri */
+var BELL_CUR = [];         /* daftar alert yang sedang ditampilkan di panel */
+
+function alertKey(a) { return a.level + "|" + a.label; }
+
+(function () {
+  var side = $("side"), scrim = $("scrim"), menuBtn = $("menuBtn"),
+      bellBtn = $("bellBtn"), panel = $("bellPanel");
+
+  /* ---------- drawer ---------- */
+  function openSide(on) {
+    if (!side || !scrim) return;
+    side.classList.toggle("on", on);
+    scrim.classList.toggle("on", on);
+  }
+  if (menuBtn) menuBtn.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    closeBell();
+    openSide(!side.classList.contains("on"));
+  });
+  if (scrim) scrim.addEventListener("click", function () { openSide(false); });
+
+  var links = side ? [].slice.call(side.querySelectorAll("nav a")) : [];
+  links.forEach(function (a) {
+    a.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      var el = $(a.getAttribute("data-sec"));
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      links.forEach(function (o) { o.classList.remove("on"); });
+      a.classList.add("on");
+      openSide(false);
+    });
+  });
+
+  /* ---------- panel notifikasi ---------- */
+  function closeBell() { if (panel) panel.classList.remove("on"); }
+  function toggleBell() {
+    if (!panel) return;
+    panel.classList.toggle("on");
+    if (panel.classList.contains("on")) openSide(false);
+  }
+  if (bellBtn) bellBtn.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    toggleBell();
+  });
+  document.addEventListener("click", function (ev) {
+    if (panel && panel.classList.contains("on") &&
+        !panel.contains(ev.target) && !bellBtn.contains(ev.target)) closeBell();
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") { closeBell(); openSide(false); }
+  });
+
+  /* abaikan semua yang sedang tampil */
+  var clr = $("bellClear");
+  if (clr) clr.addEventListener("click", function () {
+    BELL_CUR.forEach(function (a) { DISMISSED[alertKey(a)] = true; });
+    renderBell(BELL_CUR);
+  });
+
+  /* tombol silang per notifikasi */
+  if (panel) panel.addEventListener("click", function (ev) {
+    var b = ev.target.closest ? ev.target.closest(".bl .x") : null;
+    if (!b) return;
+    DISMISSED[b.getAttribute("data-key")] = true;
+    renderBell(BELL_CUR);
+  });
+
+  window.__closeSide = function () { openSide(false); };
+  window.__renderBell = renderBell;
+})();
+
+/* tulis daftar notifikasi + angka lonceng */
+function renderBell(alerts) {
+  var list = $("bellList"), badge = $("bellBadge");
+  if (!list) return;
+  BELL_CUR = alerts || [];
+
+  /* buang tanda "diabaikan" untuk alert yang sudah tidak ada */
+  var alive = {};
+  alerts.forEach(function (a) { alive[alertKey(a)] = true; });
+  Object.keys(DISMISSED).forEach(function (k) {
+    if (!alive[k]) delete DISMISSED[k];
+  });
+
+  var shown = alerts.filter(function (a) { return !DISMISSED[alertKey(a)]; });
+
+  if (badge) {
+    badge.textContent = shown.length > 9 ? "9+" : String(shown.length);
+    badge.hidden = shown.length === 0;
+  }
+  var btn = $("bellBtn");
+  if (btn) btn.style.color = shown.length
+    ? (shown.some(function (a) { return a.level === "critical"; }) ? "#f87171" : "var(--b-warm)")
+    : "";
+
+  /* tanda tangan isi panel: kalau sama, jangan sentuh DOM (anti kedip) */
+  var sig = shown.map(function (a) {
+    return a.level + "|" + a.label + "|" + (a.text || "");
+  }).join("~");
+  if (list.getAttribute("data-sig") === sig) return;
+  list.setAttribute("data-sig", sig);
+
+  if (!shown.length) {
+    list.innerHTML = '<div class="blempty">Tidak ada peringatan.<br>Semua sensor di zona aman.</div>';
+    return;
+  }
+  list.innerHTML = shown.map(function (a) {
+    var lv = a.level === "critical" ? "critical" : "warning";
+    return '<div class="bl ' + lv + '">' +
+      "<div>" +
+        '<span class="tag">' + (lv === "critical" ? "KRITIS" : "PANAS") + "</span>" +
+        '<div class="lbl">' + esc(a.label) + "</div>" +
+        (a.text ? '<div class="why">' + esc(a.text) + "</div>" : "") +
+      "</div>" +
+      '<button type="button" class="x" data-key="' + esc(alertKey(a)) +
+        '" aria-label="Abaikan">×</button>' +
+      "</div>";
+  }).join("");
+}
+
+
+/* ---- sorot titik grafik saat disentuh / disorot kursor ---- */
+(function () {
+  function bind(cv) {
+    if (!cv) return;
+
+    function pick(ev) {
+      var pl = cv._plot;
+      if (!pl || hist.length < 2) return;
+      var r = cv.getBoundingClientRect();
+      var px = ev.clientX - r.left;
+      var frac = (px - pl.L) / ((pl.R - pl.L) || 1);
+      frac = Math.max(0, Math.min(1, frac));
+      HOVER.cv = cv;
+      HOVER.idx = Math.round(frac * (hist.length - 1));
+      renderChart();
+    }
+
+    function clear() {
+      if (HOVER.cv !== cv) return;
+      HOVER.cv = null; HOVER.idx = null;
+      renderChart();
+    }
+
+    cv.addEventListener("pointerdown", function (ev) {
+      /* setPointerCapture bisa melempar untuk pointerId yang tidak aktif;
+         jangan sampai membatalkan pick() */
+      try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
+      pick(ev);
+    });
+    cv.addEventListener("pointermove", function (ev) {
+      /* di layar sentuh hanya saat jari menempel; dengan mouse selalu */
+      if (ev.pointerType === "touch" && ev.buttons === 0 &&
+          !cv.hasPointerCapture) return;
+      pick(ev);
+    });
+    cv.addEventListener("pointerleave", clear);
+    cv.addEventListener("pointercancel", clear);
+    cv.addEventListener("pointerup", function (ev) {
+      if (ev.pointerType === "touch") setTimeout(clear, 1400);
+    });
+  }
+
+  bind($("chartMain"));
+  bind($("chartRam"));
+})();
+
+window.addEventListener("resize", function () { renderChart(); drawSparklines(); });
+window.addEventListener("orientationchange", function () { setTimeout(function () { renderChart(); drawSparklines(); }, 250); });
+document.addEventListener("visibilitychange", function () {
+  if (!document.hidden) retryNow();
+});
+window.addEventListener("online", retryNow);
+document.addEventListener("pointerdown", function () { if (net.state !== "live") retryNow(); }, true);
+
+/* ---------- tombol kontrol: segarkan / restart / matikan ----------
+   Token kontrol dikirim server di /api/live. Tombol restart & matikan hanya
+   muncul kalau server mengizinkan (config.json -> allow_shutdown). */
+var CONTROL = null;
+var sheet = $("offSheet");
+var rsheet = $("rstSheet");
+
+function openSheet() { sheet.classList.add("open"); }
+function closeSheet() { sheet.classList.remove("open"); }
+function openRst() { rsheet.classList.add("open"); }
+function closeRst() { rsheet.classList.remove("open"); }
+
+/* Segarkan: ambil data terbaru segera, tanpa menunggu jadwal berikutnya. */
+$("btnRefresh").addEventListener("click", function () {
+  var b = this;
+  b.textContent = "…";
+  b.disabled = true;
+  refreshLinks();
+  pull().then(pullHist).then(function () {
+    b.textContent = "Segarkan";
+    b.disabled = false;
+  });
+});
+
+$("btnRestart").addEventListener("click", openRst);
+$("rstCancel").addEventListener("click", closeRst);
+rsheet.addEventListener("click", function (e) { if (e.target === rsheet) closeRst(); });
+
+$("btnOff").addEventListener("click", openSheet);
+$("offCancel").addEventListener("click", closeSheet);
+sheet.addEventListener("click", function (e) { if (e.target === sheet) closeSheet(); });
+document.addEventListener("keydown", function (e) {
+  if (e.key !== "Escape") return;
+  if (sheet.classList.contains("open")) closeSheet();
+  if (rsheet.classList.contains("open")) closeRst();
+});
+$("chkLhm").addEventListener("change", function () {
+  $("liLhm").style.opacity = this.checked ? "1" : ".45";
+});
+
+/* Kirim perintah kontrol ke server, dengan token. */
+function postControl(path, body) {
+  return fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Control-Token": CONTROL || "" },
+    body: JSON.stringify(body || {})
+  }).then(function (r) { return r.json(); });
+}
+
+/* ---- restart ---- */
+$("rstGo").addEventListener("click", function () {
+  var btn = this;
+  btn.disabled = true;
+  btn.textContent = "Memulai ulang…";
+  $("rstNote").textContent = "Menunggu server siap kembali…";
+  postControl("/api/restart")
+    .then(function (res) {
+      if (!res || !res.ok) throw new Error((res && res.error) || "gagal");
+      /* Server akan mati ~1 detik lagi dan hidup kembali ~4 detik.
+         Kita coba sambung berkala sampai berhasil, lalu muat ulang data. */
+      var tries = 0;
+      hist = [];
+      renderChart();
+      var iv = setInterval(function () {
+        tries++;
+        fetchJSON("/api/health", 1500)
+          .then(function () {
+            clearInterval(iv);
+            $("rstNote").textContent = "Server sudah jalan lagi.";
+            net.state = "live"; net.tries = 0; net.failAt = 0;
+            lhmOk = true;
+            paused = false;
+            $("btnPause").textContent = "Jeda";
+            paintConn();
+            pullHist().then(function () { return pull(); }).then(function () { schedule(); startSSE(); });
+            closeRst();
+            btn.disabled = false;
+            btn.textContent = "Ya, mulai ulang";
+          })
+          .catch(function () {
+            $("rstNote").textContent = "Menunggu server… (" + tries + ")";
+            if (tries > 40) {          /* ~20 detik */
+              clearInterval(iv);
+              $("rstNote").innerHTML =
+                "Server tidak menyahut. Coba jalankan ulang " +
+                "<code>1. NYALAKAN Monitor Laptop.bat</code> di laptop.";
+              btn.disabled = false;
+              btn.textContent = "Ya, mulai ulang";
+            }
+          });
+      }, 500);
+    })
+    .catch(function (err) {
+      btn.disabled = false;
+      btn.textContent = "Ya, mulai ulang";
+      $("rstNote").textContent = "Gagal: " + err.message;
+    });
+});
+
+/* ---- matikan ---- */
+$("offGo").addEventListener("click", function () {
+  var btn = this;
+  var wantLhm = $("chkLhm").checked;
+  btn.disabled = true;
+  btn.textContent = "Mematikan…";
+  postControl("/api/shutdown", { lhm: wantLhm })
+    .then(function (res) {
+      if (!res || !res.ok) throw new Error((res && res.error) || "gagal");
+      paused = true;
+      if (timer) clearTimeout(timer);
+      $("led").className = "led";
+      $("hStat").textContent = "dimatikan";
+      $("offCard").innerHTML =
+        '<div class="donebox">' +
+        '<div class="big">Monitoring sudah dimatikan</div>' +
+        '<p>' + esc(res.message || "Sistem berhenti.") + ' Dashboard ini tidak akan ' +
+        'melayani lagi, jadi halaman ini bisa ditutup.</p>' +
+        '<p><b>Untuk memakai lagi:</b> di laptop, dobel-klik ' +
+        '<code>1. NYALAKAN Monitor Laptop.bat</code> di Desktop, lalu buka alamat ' +
+        'yang tertulis di jendelanya.</p>' +
+        '<div class="acts"><button type="button" id="offClose" class="go">Tutup</button></div>' +
+        '</div>';
+      var cc = $("offClose");
+      if (cc) cc.addEventListener("click", function () { window.close(); closeSheet(); });
+    })
+    .catch(function (err) {
+      btn.disabled = false;
+      btn.textContent = "Ya, matikan";
+      $("offNote").innerHTML = "Gagal mematikan: " + esc(err.message) +
+        ".<br>Kalau ini terus terjadi, matikan lewat tombol " +
+        "<code>2. MATIKAN Monitor Laptop.bat</code> di Desktop laptop.";
+    });
+});
+
+/* ===== Revisi UI: panel lipat, fullscreen, tombol Koneksi USB ===== */
+var FOLD_IDS = ["secDetail", "secProc", "secConn", "secCores", "secPower"];
+var FOLD_DEF = { secDetail: false, secProc: false, secConn: false, secCores: true, secPower: true };
+var foldMem = {};
+
+function foldOpen(id) {
+  var b = document.getElementById(id + "Body");
+  return !!(b && !b.hidden);
+}
+function foldGet(id) {
+  try {
+    var v = localStorage.getItem("lm-open-" + id);
+    if (v === "1" || v === "0") return v === "1";
+    return FOLD_DEF[id];
+  } catch (e) {
+    return (id in foldMem) ? foldMem[id] === "1" : FOLD_DEF[id];
+  }
+}
+function foldSave(id, open) {
+  var v = open ? "1" : "0";
+  foldMem[id] = v;
+  try { localStorage.setItem("lm-open-" + id, v); } catch (e) {}
+}
+/* Render ulang isi section dari snapshot terakhir (tanpa menyentuh grafik/donut). */
+function renderFoldBody(id) {
+  if (!last) return;
+  var d = last, c = d.cpu, g = d.gpu, st = d.storage, m = d.memory, b = d.battery,
+      net = d.network, sys = d.system;
+  if (id === "secCores") renderCores(c, c.band_limits || TB.cpu);
+  else if (id === "secPower") { renderStats(c, g, st, m, net, sys); renderLoad(c, g, st, m, net, sys); }
+  else if (id === "secDetail") {
+    renderLimits(c, g, st, m, b);
+    renderCpuDetail(c, net, sys);
+    renderSsd(st);
+    renderGpuDetail(g);
+    renderBattery(b, d.fans);
+  }
+  else if (id === "secProc") renderProcs(sys);
+  else if (id === "secConn") paintLinks();
+}
+function setFold(id, open, save) {
+  var sec = document.getElementById(id); if (!sec) return;
+  var btn = sec.querySelector(".foldbtn");
+  var body = document.getElementById(id + "Body");
+  if (!btn || !body) return;
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+  body.hidden = !open;
+  if (save) foldSave(id, open);
+  if (open) renderFoldBody(id);
+}
+FOLD_IDS.forEach(function (id) {
+  setFold(id, foldGet(id), false);
+  var sec = document.getElementById(id);
+  var head = sec && sec.querySelector(".shead");
+  if (head) head.addEventListener("click", function (e) {
+    if (e.target && e.target.closest && e.target.closest("#btnUsb")) return;
+    setFold(id, !foldOpen(id), true);
+  });
+});
+
+/* ---- fullscreen ---- */
+(function () {
+  var btn = $("btnFull");
+  if (!btn) return;
+  var root = document.documentElement;
+  var rq = root.requestFullscreen || root.webkitRequestFullscreen;
+  if (!rq || document.fullscreenEnabled === false) { btn.hidden = true; return; }
+  btn.hidden = false;
+  function fsEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function syncFs() {
+    var on = !!fsEl();
+    btn.setAttribute("data-on", on ? "1" : "0");
+    var label = on ? "Keluar layar penuh" : "Layar penuh";
+    if (btn.getAttribute("aria-label") !== label) {
+      btn.setAttribute("aria-label", label);
+      btn.title = label;
+    }
+  }
+  btn.addEventListener("click", function () {
+    var p;
+    try {
+      if (fsEl()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) p = ex.call(document);
+      } else {
+        p = rq.call(root);
+      }
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  });
+  document.addEventListener("fullscreenchange", syncFs);
+  document.addEventListener("webkitfullscreenchange", syncFs);
+  syncFs();
+})();
+
+/* ---- Koneksi USB ---- */
+var usbBusy = false;
+function setUsbMsg(text, kind) {
+  var el = $("usbMsg"); if (!el) return;
+  if (!text) { el.hidden = true; el.textContent = ""; el.removeAttribute("data-kind"); return; }
+  el.hidden = false;
+  el.setAttribute("data-kind", kind || "info");
+  if (el.textContent !== text) el.textContent = text;
+}
+function syncUsbBtn() {
+  var b = $("btnUsb"), lbl = $("btnUsbLabel");
+  if (!b || usbBusy) return;
+  var local = isLocalHost();
+  b.disabled = local;
+  b.removeAttribute("aria-busy");
+  var t = local ? "Mode USB aktif" : "Koneksi USB";
+  if (lbl && lbl.textContent !== t) lbl.textContent = t;
+  b.setAttribute("aria-label", t);
+  if (local) setUsbMsg("", "");
+}
+function connectUsb() {
+  var b = $("btnUsb"), lbl = $("btnUsbLabel");
+  if (!b || usbBusy || isLocalHost()) return;
+  usbBusy = true;
+  b.disabled = true;
+  b.setAttribute("aria-busy", "true");
+  if (lbl) lbl.textContent = "Menghubungkan…";
+  b.setAttribute("aria-label", "Menghubungkan…");
+  setUsbMsg("", "");
+  var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+  var to = ctrl ? setTimeout(function () { ctrl.abort(); }, 8000) : null;
+  function fail(msg) {
+    setUsbMsg(msg, "err");
+    usbBusy = false;
+    syncUsbBtn();
+  }
+  fetch("/api/usb/connect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Control-Token": CONTROL || "" },
+    body: "{}",
+    signal: ctrl ? ctrl.signal : undefined
+  }).then(function (r) {
+    return r.text().then(function (txt) {
+      var data = null;
+      try { data = JSON.parse(txt); } catch (e) {}
+      return { status: r.status, data: data };
+    });
+  }).then(function (res) {
+    clearTimeout(to);
+    var d = res.data;
+    if (res.status === 200) {
+      if (!d || typeof d !== "object") { fail("Balasan server tidak valid"); return; }
+      if (d.ok) { location.href = "http://127.0.0.1:8765/"; return; }
+      fail((typeof d.error === "string" && d.error) ? d.error : "Balasan server tidak valid");
+      return;
+    }
+    if (res.status === 403) {
+      var e = (d && typeof d.error === "string") ? d.error : "";
+      fail(e && e !== "token salah" ? e : "Sesi kontrol ditolak (token)");
+      return;
+    }
+    fail((d && typeof d.error === "string" && d.error) ? d.error : "Server membalas HTTP " + res.status);
+  }, function (err) {
+    clearTimeout(to);
+    if (err && err.name === "AbortError") fail("Server tidak menjawab (timeout)");
+    else fail("Tidak bisa menghubungi server");
+  });
+}
+(function () {
+  var b = $("btnUsb");
+  if (!b) return;
+  b.addEventListener("click", function (e) {
+    if (e && e.stopPropagation) e.stopPropagation();
+    connectUsb();
+  });
+  syncUsbBtn();
+})();
+
+paintConn();
+refreshLinks();
+pull().then(function () { return pullHist(); }).then(function () { schedule(); startSSE(); });
+</script>
+</body>
+</html>
