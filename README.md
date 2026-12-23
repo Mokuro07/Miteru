@@ -1,0 +1,92 @@
+# Miteru
+
+Dashboard suhu laptop yang dibuka dari HP.
+
+Laptop ini (Lenovo, i5-13450HX + RTX 5050) gampang panas waktu dipakai main atau compile. Miteru membaca sensor di dalamnya lalu menampilkan suhunya di browser HP. Servernya jalan di laptop, jadi tidak ada aplikasi yang perlu dipasang di HP. Namanya dari 見てる, "melihat".
+
+## Yang diukur
+
+- Suhu CPU (package dan tiap core), GPU, VRAM, SSD NVMe, dua modul RAM
+- Beban dan daya: persen CPU/GPU, watt, clock, voltase
+- Penyimpanan: suhu, ruang kosong, kesehatan (life %), total TB tertulis
+- Memori: terpakai dan total, suhu per DIMM
+- Baterai: level, charger, watt, kesehatan (Wh penuh vs desain)
+- FPS game, dibaca dari shared memory RivaTuner Statistics Server
+- Lima proses paling berat
+
+## Batas suhu
+
+Tiap angka diberi tingkat: optimal, hangat, panas, kritis. Batasnya diambil dari perangkat itu sendiri.
+
+| Sensor | Hangat | Panas | Kritis | Sumber |
+|---|---|---|---|---|
+| CPU | 80° | 90° | 100° | Intel ARK, TJUNCTION i5-13450HX |
+| GPU | 83° | 87° | 90° | nvidia-smi, titik throttle driver |
+| SSD | 70° | 85° | 87° | SMART drive (Warning / Critical) |
+| RAM | 50° | 55° | 85° | sensor modul DDR5, alarm 55°; JEDEC minta refresh 2× di 85° |
+
+RAM di laptop ini alarmnya 55 °C. Jadi modul yang terbaca 53 °C sudah 96% dari ambangnya sendiri, dan dashboard menandainya hangat. CPU baru dianggap panas di 90 °C.
+
+## Koneksi
+
+Lewat Wi-Fi: HP dan laptop di jaringan yang sama, lalu buka `http://<ip-laptop>:8765`. Alamatnya juga muncul di bagian "Alamat koneksi" pada dashboard, bisa disalin.
+
+Kalau sinyal putus, halaman mencoba lagi sendiri. Request dibatasi 1,5 detik supaya tidak menggantung, jeda coba ulang 400 ms sampai 2 detik, dan begitu tersambung grafik 60 menit diambil ulang dari server. Riwayat ditulis ke `logs/history-YYYYMMDD.jsonl` tiap sampel, jadi restart server tidak menghapusnya. Bagian grafik yang kosong karena putus dibiarkan bolong dengan label "terputus N dtk".
+
+Lewat kabel USB: tombol "Koneksi USB" di bagian Alamat koneksi menjalankan `adb reverse tcp:8765 tcp:8765`, lalu membuka `http://127.0.0.1:8765` di HP. Syaratnya USB debugging aktif di HP dan adb ada di laptop. Tombol ini tetap bisa ditekan walau HP sedang tersambung lewat Wi-Fi, dan pesan errornya menyebut apa yang kurang (HP belum terdeteksi, belum diizinkan, atau adb tidak ditemukan).
+
+## Tampilan
+
+Header cuma memakai ikon: Wi-Fi atau USB sesuai jalur yang dipakai, warnanya mengikuti status (biru saat live, kuning saat menyambung, merah saat putus, abu saat dijeda). Teks lengkapnya ada di tooltip dan aria-label.
+
+Tombol layar penuh menyembunyikan address bar Chrome. Tombol yang sama dipakai untuk keluar.
+
+Lima bagian bisa dilipat: CPU per core, Beban & daya, Alamat koneksi, Detail perangkat, Proses terberat. Pilihan lipatnya diingat browser. Ringkasan suhu, komposisi memori, RAM per slot, dan grafik tidak ikut dilipat.
+
+## Menjalankan
+
+1. Sekali saja: klik kanan `izin-firewall.bat`, pilih Run as administrator.
+2. Dobel-klik `run-monitor.bat`. Biarkan jendela hitamnya terbuka.
+3. Di HP, buka alamat pada baris "Dari HP".
+4. Selesai: dobel-klik `stop-monitor.bat`.
+
+Butuh Windows, Python 3.14 dengan psutil, dan LibreHardwareMonitor. Folder `LibreHardwareMonitor/` tidak ikut repo; unduh rilisnya lalu taruh di folder yang sama dengan `server.py`.
+
+## Endpoint
+
+| URL | Isi |
+|---|---|
+| `/` | dashboard |
+| `/api/live` | snapshot terbaru |
+| `/api/history` | riwayat 60 menit |
+| `/api/stream` | SSE, satu event tiap sampel |
+| `/api/links` | alamat yang bisa dibuka HP |
+| `/api/usb/status` | keadaan adb reverse |
+| `POST /api/usb/connect` | jalankan adb reverse |
+| `/api/health` | status ringkas |
+| `POST /api/restart`, `POST /api/shutdown` | butuh token kontrol |
+
+## Struktur
+
+| File | Isi |
+|---|---|
+| `server.py` | server web, pembaca sensor, endpoint |
+| `dashboard.html` | tampilan untuk HP, satu file tanpa library |
+| `config.json` | port, interval, batas suhu |
+| `run-monitor.bat` | nyalakan LHM dan server |
+| `stop-monitor.bat` | matikan keduanya |
+| `cek-status.bat` | cek apa yang sedang jalan |
+| `stop.py` | versi terminal dari tombol matikan |
+| `kabel-adb.ps1` | jalur kabel: adb reverse lalu buka browser HP |
+| `test_fps.py` | baca shared memory RTSS |
+| `docs/` | catatan rencana, arsitektur, dan laporan QA tiap revisi |
+
+## Catatan
+
+LibreHardwareMonitor wajib jalan. Windows tidak membagi suhu CPU ke aplikasi biasa, jadi tanpa LHM tidak ada angka suhu sama sekali. Kalau LHM mati, dashboard menulis "sumber mati".
+
+Kipas tidak terdeteksi di laptop ini. Lenovo tidak mengekspos sensor RPM ke LHM.
+
+Nama sensor di `data.json` bisa kembar. "CPU Package" muncul dua kali: di grup Powers (satuan watt) dan di grup Temperatures (satuan °C), dan yang watt ada lebih dulu. Waktu versi awal cuma mencocokkan nama, dashboard membaca watt sebagai derajat, jadi suhu CPU tampil 9 °C. Sekarang setiap pencarian suhu wajib cocok satuan `°C`, nilai di luar −10…125 dibuang, dan suhu package dibandingkan silang dengan core terpanas.
+
+FPS butuh RTSS jalan. Kalau belum, tile FPS menulis `-- FPS · STANDBY`.
