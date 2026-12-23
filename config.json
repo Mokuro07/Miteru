@@ -1,0 +1,35 @@
+{
+  "_catatan": [
+    "Batas suhu di bawah ini BUKAN angka karangan. Sumbernya:",
+    "  cpu  : Intel ARK untuk i5-13450HX -> TJUNCTION / Max Operating Temperature = 100 C.",
+    "  gpu  : nvidia-smi 'GPU Target Temperature Specification' = 87 C (titik throttle).",
+    "  nvme : dilaporkan drive sendiri lewat SMART (Warning 85 C / Critical 87 C).",
+    "  ram  : sensor modul DDR5 sendiri (alarm 55 C) + JEDEC (refresh 2x pada 85 C).",
+    "Tingkat: optimal < hangat < panas < kritis.",
+    "Angka di sini dipakai sebagai cadangan kalau perangkat tidak melaporkan batasnya sendiri."
+  ],
+  "port": 8765,
+  "bind": "0.0.0.0",
+  "lhm_url": "http://127.0.0.1:8085/data.json",
+  "poll_seconds": 1,
+  "history_minutes": 60,
+  "csv_log": true,
+  "csv_interval_seconds": 15,
+  "bands": {
+    "cpu":  { "optimal": 60, "warm": 80, "hot": 90, "critical": 100, "unit": "°C",
+              "sumber": "Intel ARK: TjMax 100 °C" },
+    "gpu":  { "optimal": 75, "warm": 83, "hot": 87, "critical": 90, "unit": "°C",
+              "sumber": "nvidia-smi: target throttle 87 °C" },
+    "nvme": { "optimal": 60, "warm": 70, "hot": 80, "critical": 85, "unit": "°C",
+              "sumber": "SMART drive: warning 85 °C / critical 87 °C" },
+    "ram":  { "optimal": 45, "warm": 50, "hot": 55, "critical": 85, "unit": "°C",
+              "sumber": "sensor modul: alarm 55 °C; JEDEC: refresh 2x pada 85 °C" },
+    "cpu_load": { "optimal": 60, "warm": 85, "hot": 95, "critical": 100, "unit": "%",
+                  "sumber": "beban kerja, bukan suhu" },
+    "battery": { "optimal": 50, "warm": 40, "hot": 20, "critical": 10, "unit": "%",
+                 "sumber": "level baterai; arah terbalik, makin rendah makin buruk" }
+  },
+  "top_processes": 5,
+  "history_log": true,
+  "stream_heartbeat_seconds": 15
+}
