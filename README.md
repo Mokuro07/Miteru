@@ -49,6 +49,8 @@ Lima bagian bisa dilipat dengan menekan judulnya: CPU per core, Beban & daya, Ko
 
 Tombol di bawah: Segarkan, Jeda, Restart, Matikan. Dua yang terakhir minta konfirmasi dulu.
 
+Ikon aplikasinya karakter yang sama, dipakai di tab browser dan shortcut Desktop.
+
 ## Menjalankan
 
 1. Sekali saja: klik kanan `izin-firewall.bat`, pilih Run as administrator.
@@ -78,6 +80,7 @@ Butuh Windows, Python 3.14 dengan psutil, dan LibreHardwareMonitor. Folder `Libr
 |---|---|
 | `server.py` | server web, pembaca sensor, endpoint |
 | `dashboard.html` | tampilan untuk HP, satu file tanpa library |
+| `logo/` | ikon aplikasi (ico 16-256, png 192/512) buat favicon dan shortcut Desktop |
 | `config.json` | port, interval, batas suhu |
 | `run-monitor.bat` | nyalakan LHM dan server |
 | `stop-monitor.bat` | matikan keduanya |
