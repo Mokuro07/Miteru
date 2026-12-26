@@ -21,7 +21,7 @@ echo.
 
 REM ---------- 1. Dashboard + pembaca sensor ----------
 set KILLED_PY=0
-for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*server.py*' -or $_.CommandLine -like '*laptop-monitor*' } | Select-Object -ExpandProperty ProcessId"`) do (
+for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*server.py*' -or $_.CommandLine -like '*Monitoring\Project*' } | Select-Object -ExpandProperty ProcessId"`) do (
   echo   menghentikan dashboard (PID %%P) ...
   taskkill /PID %%P /T /F >nul 2>&1
   set KILLED_PY=1
