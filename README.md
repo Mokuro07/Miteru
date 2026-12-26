@@ -29,7 +29,7 @@ RAM di laptop ini alarmnya 55 °C. Jadi modul yang terbaca 53 °C sudah 96% dari
 
 ## Koneksi
 
-Lewat Wi-Fi: HP dan laptop di jaringan yang sama, lalu buka `http://<ip-laptop>:8765`. Alamatnya juga muncul di bagian "Alamat koneksi" pada dashboard, bisa disalin.
+Lewat Wi-Fi: HP dan laptop di jaringan yang sama, lalu buka `http://<ip-laptop>:8765`. Alamatnya juga muncul di bagian "Detail perangkat" pada dashboard.
 
 Kalau sinyal putus, halaman mencoba lagi sendiri. Request dibatasi 1,5 detik supaya tidak menggantung, jeda coba ulang 400 ms sampai 2 detik, dan begitu tersambung grafik 60 menit diambil ulang dari server. Riwayat ditulis ke `logs/history-YYYYMMDD.jsonl` tiap sampel, jadi restart server tidak menghapusnya. Bagian grafik yang kosong karena putus dibiarkan bolong dengan label "terputus N dtk".
 
@@ -37,11 +37,17 @@ Lewat kabel USB: tombol "Koneksi USB" di bagian Alamat koneksi menjalankan `adb 
 
 ## Tampilan
 
-Header cuma memakai ikon: Wi-Fi atau USB sesuai jalur yang dipakai, warnanya mengikuti status (biru saat live, kuning saat menyambung, merah saat putus, abu saat dijeda). Teks lengkapnya ada di tooltip dan aria-label.
+Tema bawaannya yandere: latar hitam merah, font tangan, maskot di bagian atas, garis detak jantung, dan ornamen darah. Tombol hati di header menukar ke tema normal; pilihannya disimpan browser.
 
-Tombol layar penuh menyembunyikan address bar Chrome. Tombol yang sama dipakai untuk keluar.
+Header berisi menu (☰), avatar, nama laptop dan model CPU, tombol layar penuh, dan tombol tema. Menu membuka lima tautan lompat: Suhu, Grafik, Koneksi, Proses, Info.
 
-Lima bagian bisa dilipat: CPU per core, Beban & daya, Alamat koneksi, Detail perangkat, Proses terberat. Pilihan lipatnya diingat browser. Ringkasan suhu, komposisi memori, RAM per slot, dan grafik tidak ikut dilipat.
+Kartu Koneksi menunjukkan jalur yang dipakai (Mode Wi-Fi atau Mode USB) dan statusnya (Aktif, Menyambung…, Terputus). Kartu itu bisa ditekan untuk pindah ke mode USB lewat adb reverse; kalau HP belum terdeteksi, pesannya muncul di dialog.
+
+Grafik 60 menit berisi 60 bucket satu menit. Bagian yang kosong dibiarkan putus, dan legendanya menyebut berapa detik terputus.
+
+Lima bagian bisa dilipat dengan menekan judulnya: CPU per core, Beban & daya, Koneksi, Proses terberat, Detail perangkat. Pilihan lipatnya diingat browser. Ringkasan suhu, komposisi memori, RAM per slot, dan grafik tidak ikut dilipat.
+
+Tombol di bawah: Segarkan, Jeda, Restart, Matikan. Dua yang terakhir minta konfirmasi dulu.
 
 ## Menjalankan
 
