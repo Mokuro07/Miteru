@@ -106,3 +106,9 @@ Kipas tidak terdeteksi di laptop ini. Lenovo tidak mengekspos sensor RPM ke LHM.
 Nama sensor di `data.json` bisa kembar. "CPU Package" muncul dua kali: di grup Powers (satuan watt) dan di grup Temperatures (satuan °C), dan yang watt ada lebih dulu. Waktu versi awal cuma mencocokkan nama, dashboard membaca watt sebagai derajat, jadi suhu CPU tampil 9 °C. Sekarang setiap pencarian suhu wajib cocok satuan `°C`, nilai di luar −10…125 dibuang, dan suhu package dibandingkan silang dengan core terpanas.
 
 FPS butuh RTSS jalan. Kalau belum, tile FPS menulis `-- FPS · STANDBY`.
+
+## Lisensi
+
+MIT, lihat `LICENSE`. Boleh dipakai, diubah, dan dibagikan, asal nama pembuatnya
+(Mokuro07) dan salinan lisensinya tetap ikut. Kalau repo ini di-clone atau di-fork,
+sertakan file `LICENSE`-nya.
