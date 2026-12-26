@@ -204,9 +204,13 @@ Markup: `<div id="profil"><img alt="Foto profil"><strong></strong><small></small
 
 Ikon 24×16 per tema (`IKON`): normal panah, simple cincin, glass gelembung, cyber mobil, neo bulatan, terminal prompt `>_`, synth matahari, brutal panah tebal, sakura kelopak, ocean ikan, galaxy planet, aurora bintang, lava tetes, winter salju, autumn daun, forest bola, storm kilat, desert kompas, pixel kepala, steam roda gigi. Gerak tambahan: winter/desert/steam guling, sakura/autumn ayun, ocean/cyber/forest/glass/galaxy apung, pixel apung `steps(2)`.
 
+**`--batas` & `--jam`**: `atur()` dijalankan observer untuk **semua** target (`#temps,#ram,#power,#cores` — `new Set(l.map(r=>r.target))`), bukan cuma `#temps`. `--batas` = lebar isian bar saat ini (dibaca `firstElementChild.style.width`), di-snap langsung kalau isian berubah dari 0 → >0 (tidak menunggu putaran 10 dtk); `--jam` = `-(document.timeline.currentTime/1000)+'s'` dengan fallback `performance.now()` saat tab hidden (`currentTime` 0). Efek: ikon "pejalan" berhenti di ujung isian untuk `#temps` **dan** `#ram` di semua tema non-yandere.
+
 ### 4.6 `#cores` cairan (`tema.js:243, 249-286`)
 
 `#cores i{height:74px!important}` + `#cores i b{opacity:0!important}`; kanvas 2× DPR menutupi `#cores`, tiap `<i>` diisi cairan/butiran sesuai `G[id]` (20 + `yandere`): normal air oranye + gelembung, glass kaca, ocean air + ikan, lava lava + percikan, storm air hujan, synth neon + garis, aurora pita, forest kuning api, steam uap + bingkai, sakura/autumn/winter/neo butiran, desert bukit pasir, galaxy bintang, simple kolom biru, brutal balok warna, pixel petak, cyber gedung, terminal angka 0/1.
+
+Kanvas `#cores` **hanya tampil saat `#cores` terlihat**: kalau `#cores` di luar viewport **atau section-nya dilipat** (`r.width` 0 / `r.bottom<0` / `r.top>innerHeight`) → `cv.style.display='none'`; kembali `'block'` saat terlihat. Tanpa ini kanvas numpuk di atas judul section berikutnya (`Beban & daya`).
 
 ---
 
@@ -217,7 +221,7 @@ Ikon 24×16 per tema (`IKON`): normal panah, simple cincin, glass gelembung, cyb
 | Tema awal | `localStorage.tema` kosong → `yandere` (data-theme di `<html>`) | `tema` = id dikenal → CSS `:root[data-theme=id]` | `tema` = id asing (`foo`) → tanpa CSS tema, var `:root` (normal), label `#tema-buka` "Yandere" | klik tema → `data-theme` baru + `localStorage.tema` |
 | `#tema` | tertutup; `#tema-buka` `aria-expanded="false"`, `▾` | dibuka → 20 tombol + 20 kanvas preview (160 ms) | nav tutup / `document.hidden` → preview skip | `aria-pressed` di tema aktif |
 | `#bgk` | yandere: `display:block`, `#hero img` hidden | kanvas 3D + 10 teks `<b>` mengapung | non-yandere: `display:none` | — |
-| `#cores` | `render()` kosong → tanpa `<i>` → kanvas kosong, 0 error | cairan naik sesuai suhu (`(t−25)/65`, clamp .14–1) | suhu null → `.14` | bar tema |
+| `#cores` | `render()` kosong → tanpa `<i>` → kanvas kosong, 0 error | cairan naik sesuai suhu (`(t−25)/65`, clamp .14–1) | suhu null → `.14`; section dilipat / di luar viewport → kanvas `display:none` (0×0) | bar tema, kanvas `block` saat terlihat |
 | `#profil` | foto avatar referensi + nama "Dokuganryu" + sub CPU name | ganti foto → crop 192² jpeg, `#av` ikut | file batal / bukan gambar → return; kuota penuh → tetap tampil sesi ini | nama baru → `h1.firstChild` + `localStorage.profil-nama` |
 | Pemandangan tema | `siapkan()` saat `data-theme` berubah | rAF 4 ms, `L=.38*dt/33` | `prefers-reduced-motion` → gambar sekali (`gambar.f(0)`), tanpa loop | — |
 
