@@ -33,11 +33,15 @@ Lewat Wi-Fi: HP dan laptop di jaringan yang sama, lalu buka `http://<ip-laptop>:
 
 Kalau sinyal putus, halaman mencoba lagi sendiri. Request dibatasi 1,5 detik supaya tidak menggantung, jeda coba ulang 400 ms sampai 2 detik, dan begitu tersambung grafik 60 menit diambil ulang dari server. Riwayat ditulis ke `logs/history-YYYYMMDD.jsonl` tiap sampel, jadi restart server tidak menghapusnya. Bagian grafik yang kosong karena putus dibiarkan bolong dengan label "terputus N dtk".
 
-Lewat kabel USB: tombol "Koneksi USB" di bagian Alamat koneksi menjalankan `adb reverse tcp:8765 tcp:8765`, lalu membuka `http://127.0.0.1:8765` di HP. Syaratnya USB debugging aktif di HP dan adb ada di laptop. Tombol ini tetap bisa ditekan walau HP sedang tersambung lewat Wi-Fi, dan pesan errornya menyebut apa yang kurang (HP belum terdeteksi, belum diizinkan, atau adb tidak ditemukan).
+Lewat kabel USB: tekan kartu Koneksi di dashboard. Halaman menjalankan `adb reverse tcp:8765 tcp:8765` lalu membuka `http://127.0.0.1:8765` di HP. Syaratnya USB debugging aktif di HP dan adb ada di laptop. Tombol ini tetap bisa ditekan walau HP sedang tersambung lewat Wi-Fi, dan pesan errornya menyebut apa yang kurang (HP belum terdeteksi, belum diizinkan, atau adb tidak ditemukan).
 
 ## Tampilan
 
-Tema bawaannya yandere: latar hitam merah, font tangan, maskot di bagian atas, garis detak jantung, dan ornamen darah. Tombol hati di header menukar ke tema normal; pilihannya disimpan browser.
+Tema bawaannya yandere: latar hitam merah, font tangan, garis detak jantung, dan ornamen darah. Karakter yang sama dipakai sebagai latar halaman: posisinya tetap di belakang konten, kepalanya bergerak mengikuti kursor, matanya berkedip, dan tulisan kecil melayang di sekitarnya.
+
+Tombol hati di header menukar tema yandere dengan tema terakhir yang dipakai. Tema lain ada di menu (☰) lalu "Pilih tema": Normal, Simple, Glassmorphism, Cyberpunk, Neumorphism, Terminal, Synthwave, Neo Brutalism, Sakura, Ocean, Galaxy, Aurora, Lava, Winter, Autumn, Firefly Forest, Thunderstorm, Desert, Pixel Arcade, Steampunk. Tiap tema punya palet dan gambar latar sendiri, dan pilihannya disimpan browser. Karakter latar cuma tampil di tema yandere.
+
+Font ikut di dalam file: Gochi Hand dan Reenie Beanie untuk yandere, Orbitron dan Quicksand untuk tema lain. Halaman tidak memuat apa pun dari internet.
 
 Header berisi menu (☰), avatar, nama laptop dan model CPU, tombol layar penuh, dan tombol tema. Menu membuka lima tautan lompat: Suhu, Grafik, Koneksi, Proses, Info.
 
@@ -72,6 +76,7 @@ Butuh Windows, Python 3.14 dengan psutil, dan LibreHardwareMonitor. Folder `Libr
 | `/api/usb/status` | keadaan adb reverse |
 | `POST /api/usb/connect` | jalankan adb reverse |
 | `/api/health` | status ringkas |
+| `/favicon.ico`, `/icon-192.png`, `/icon-512.png` | ikon aplikasi |
 | `POST /api/restart`, `POST /api/shutdown` | butuh token kontrol |
 
 ## Struktur
@@ -81,6 +86,8 @@ Butuh Windows, Python 3.14 dengan psutil, dan LibreHardwareMonitor. Folder `Libr
 | `server.py` | server web, pembaca sensor, endpoint |
 | `dashboard.html` | tampilan untuk HP, satu file tanpa library |
 | `logo/` | ikon aplikasi (ico 16-256, png 192/512) buat favicon dan shortcut Desktop |
+| `launcher/` | tiga `.bat` yang dipakai shortcut Desktop |
+| `fonts/` | font yang di-embed ke dashboard (sumber + woff2) |
 | `config.json` | port, interval, batas suhu |
 | `run-monitor.bat` | nyalakan LHM dan server |
 | `stop-monitor.bat` | matikan keduanya |
