@@ -1822,6 +1822,15 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._send(f"<h1>dashboard.html tidak terbaca</h1><pre>{html.escape(str(exc))}</pre>",
                                   "text/html; charset=utf-8", 500)
+        if path in ("/favicon.ico", "/icon-192.png", "/icon-512.png"):
+            name, ctype = {"/favicon.ico": ("icon.ico", "image/x-icon"),
+                           "/icon-192.png": ("icon-192.png", "image/png"),
+                           "/icon-512.png": ("icon-512.png", "image/png")}[path]
+            try:
+                with open(os.path.join(BASE, "logo", name), "rb") as fh:
+                    return self._send(fh.read(), ctype)
+            except OSError:
+                return self._send("", "text/plain; charset=utf-8", 404)
         if path == "/api/stream":
             return self._sse_stream()
         if path == "/api/links":
