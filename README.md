@@ -57,12 +57,20 @@ Ikon aplikasinya karakter yang sama, dipakai di tab browser dan shortcut Desktop
 
 ## Menjalankan
 
-1. Sekali saja: klik kanan `izin-firewall.bat`, pilih Run as administrator.
-2. Dobel-klik `run-monitor.bat`. Biarkan jendela hitamnya terbuka.
-3. Di HP, buka alamat pada baris "Dari HP".
-4. Selesai: dobel-klik `stop-monitor.bat`.
+Dobel-klik **Miteru** di Desktop (atau `Miteru.bat` di folder ini). Jendela hitamnya biarkan terbuka.
 
-Butuh Windows, Python 3.14 dengan psutil, dan LibreHardwareMonitor. Folder `LibreHardwareMonitor/` tidak ikut repo; unduh rilisnya lalu taruh di folder yang sama dengan `server.py`.
+Saat pertama kali, Miteru menyiapkan sendiri yang belum ada: Python, psutil, LibreHardwareMonitor, dan aturan firewall (sekali minta izin admin / UAC). Butuh internet untuk langkah itu; setelahnya jalan offline.
+
+Kalau sudah siap, muncul menu:
+
+| Pilihan | Yang terjadi |
+|---|---|
+| `1` | Browser laptop membuka `http://127.0.0.1:8765` |
+| `2` | Menampilkan alamat untuk HP (`http://<ip-laptop>:8765`). HP harus satu Wi-Fi dengan laptop. |
+
+Berhenti: tekan **Matikan** di halaman web, atau Ctrl+C di jendela Miteru. Dobel-klik Miteru lagi saat server sudah jalan akan langsung membuka menu.
+
+Syarat: Windows 10/11. Tidak perlu memasang Python atau LibreHardwareMonitor manual.
 
 ## Endpoint
 
@@ -86,7 +94,8 @@ Butuh Windows, Python 3.14 dengan psutil, dan LibreHardwareMonitor. Folder `Libr
 | `server.py` | server web, pembaca sensor, endpoint |
 | `dashboard.html` | tampilan untuk HP, satu file tanpa library |
 | `logo/` | ikon aplikasi (ico 16-256, png 192/512) buat favicon dan shortcut Desktop |
-| `launcher/` | tiga `.bat` yang dipakai shortcut Desktop |
+| `Miteru.bat` | satu pintu masuk: cek/instal lalu buka menu |
+| `miteru\miteru.ps1` | logika installer + menu (PowerShell 5.1) |
 | `fonts/` | font yang di-embed ke dashboard (sumber + woff2) |
 | `config.json` | port, interval, batas suhu |
 | `run-monitor.bat` | nyalakan LHM dan server |
