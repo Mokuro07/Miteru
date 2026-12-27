@@ -57,7 +57,7 @@ Ikon aplikasinya karakter yang sama, dipakai di tab browser dan shortcut Desktop
 
 ## Menjalankan
 
-Dobel-klik **Miteru** di Desktop (atau `Miteru.bat` di folder ini). Jendela hitamnya biarkan terbuka.
+Dobel-klik **Miteru** di Desktop (atau `Miteru.exe` di folder ini). Jendela hitamnya biarkan terbuka.
 
 Saat pertama kali, Miteru menyiapkan sendiri yang belum ada: Python, psutil, LibreHardwareMonitor, dan aturan firewall (sekali minta izin admin / UAC). Butuh internet untuk langkah itu; setelahnya jalan offline.
 
@@ -94,7 +94,8 @@ Syarat: Windows 10/11. Tidak perlu memasang Python atau LibreHardwareMonitor man
 | `server.py` | server web, pembaca sensor, endpoint |
 | `dashboard.html` | tampilan untuk HP, satu file tanpa library |
 | `logo/` | ikon aplikasi (ico 16-256, png 192/512) buat favicon dan shortcut Desktop |
-| `Miteru.bat` | satu pintu masuk: cek/instal lalu buka menu |
+| `Miteru.exe` | satu pintu masuk berikon: cek/instal lalu buka menu |
+| `miteru\Miteru.cs` | sumber launcher `Miteru.exe` |
 | `miteru\miteru.ps1` | logika installer + menu (PowerShell 5.1) |
 | `fonts/` | font yang di-embed ke dashboard (sumber + woff2) |
 | `config.json` | port, interval, batas suhu |
