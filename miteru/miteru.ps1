@@ -454,7 +454,7 @@ function Set-Shortcut {
     }
     $ws = New-Object -ComObject WScript.Shell
     $sc = $ws.CreateShortcut((Join-Path $desktop 'Miteru.lnk'))
-    $sc.TargetPath = Join-Path $root 'Miteru.bat'
+    $sc.TargetPath = Join-Path $root 'Miteru.exe'
     $sc.WorkingDirectory = $root
     $ico = Join-Path $root 'logo\icon.ico'
     if (Test-Path -LiteralPath $ico) { $sc.IconLocation = $ico + ',0' } else { Say '  [!] logo\icon.ico tidak ada - shortcut tanpa ikon.' 'Yellow' }
