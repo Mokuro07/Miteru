@@ -48,6 +48,26 @@ function Sub-Warn([string]$line1, [string]$line2 = '') {
     Log-Raw ('          ' + $line2)
   }
 }
+function Sub-Info([string]$line1, [string]$line2 = '') {
+  Write-Host '      ' -NoNewline
+  Write-Host '[i] ' -ForegroundColor Cyan -NoNewline
+  Write-Host $line1 -ForegroundColor Gray
+  Log-Raw ('      [i] ' + $line1)
+  if ($line2) {
+    Write-Host ('          ' + $line2) -ForegroundColor Gray
+    Log-Raw ('          ' + $line2)
+  }
+}
+
+$LhmKeys = [ordered]@{
+  runWebServerMenuItem = 'true'
+  listenerIp = '+'
+  listenerPort = '8085'
+  authenticationEnabled = 'false'
+  startMinMenuItem = 'true'
+  minTrayMenuItem = 'true'
+  minCloseMenuItem = 'true'
+}
 
 $Errors = @{
   E1 = @('Tidak bisa memasang Python (offline?).', 'Sudah coba winget dan unduhan python.org, dua-duanya gagal.', 'Sambungkan internet, lalu jalankan Miteru lagi.')
@@ -213,29 +233,112 @@ function Expand-Lhm([string]$zip) {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   }
 }
+function Save-XmlAtomic([System.Xml.XmlDocument]$doc, [string]$path) {
+  $tmp = $path + '.tmp'
+  $settings = New-Object System.Xml.XmlWriterSettings
+  $settings.Encoding = New-Object System.Text.UTF8Encoding($true)
+  $settings.Indent = $false
+  $settings.CloseOutput = $true
+  $w = [System.Xml.XmlWriter]::Create($tmp, $settings)
+  try { $doc.Save($w) } finally { $w.Dispose() }
+  Move-Item -Force -LiteralPath $tmp -Destination $path
+}
+function Step-LhmConfig {
+  $cfgPath = Join-Path $root 'LibreHardwareMonitor\LibreHardwareMonitor.config'
+  $bakPath = $cfgPath + '.bak'
+  $doc = $null
+  $corrupt = $false
+  if (Test-Path -LiteralPath $cfgPath) {
+    try {
+      $doc = New-Object System.Xml.XmlDocument
+      $doc.XmlResolver = $null
+      $doc.Load($cfgPath)
+    } catch { $corrupt = $true }
+  } else {
+    Sub 'config LHM belum ada - menulis baru ...'
+    $doc = [xml]'<?xml version="1.0" encoding="utf-8"?><configuration><appSettings></appSettings></configuration>'
+    $app = $doc.SelectSingleNode('/configuration/appSettings')
+    foreach ($k in $LhmKeys.Keys) {
+      $el = $doc.CreateElement('add')
+      $el.SetAttribute('key', $k)
+      $el.SetAttribute('value', [string]$LhmKeys[$k])
+      [void]$app.AppendChild($el)
+    }
+    try { Save-XmlAtomic $doc $cfgPath } catch { Sub-Warn '[!] config LHM tidak bisa ditulis - LHM jalan tanpa web server'; return }
+    Sub-Ok ("config LHM ditulis ($($LhmKeys.Count) kunci)")
+    return
+  }
+  if ($corrupt) {
+    if (-not (Test-Path -LiteralPath $bakPath)) { try { Copy-Item -LiteralPath $cfgPath -Destination $bakPath -Force } catch {} }
+    Sub-Warn '[!] config LHM lama tidak bisa dibaca - dibuat baru (backup: .bak)'
+    $doc = [xml]'<?xml version="1.0" encoding="utf-8"?><configuration><appSettings></appSettings></configuration>'
+    $app = $doc.SelectSingleNode('/configuration/appSettings')
+    foreach ($k in $LhmKeys.Keys) {
+      $el = $doc.CreateElement('add')
+      $el.SetAttribute('key', $k)
+      $el.SetAttribute('value', [string]$LhmKeys[$k])
+      [void]$app.AppendChild($el)
+    }
+    try { Save-XmlAtomic $doc $cfgPath } catch { Sub-Warn '[!] config LHM tidak bisa ditulis - LHM jalan tanpa web server'; return }
+    Sub-Ok ("config LHM ditulis ($($LhmKeys.Count) kunci)")
+    return
+  }
+  $app = $doc.SelectSingleNode('/configuration/appSettings')
+  if (-not $app) {
+    if (-not $doc.DocumentElement) { Sub-Warn '[!] config LHM tidak bisa ditulis - LHM jalan tanpa web server'; return }
+    $app = $doc.CreateElement('appSettings')
+    [void]$doc.DocumentElement.AppendChild($app)
+  }
+  $changed = 0
+  foreach ($k in $LhmKeys.Keys) {
+    $target = [string]$LhmKeys[$k]
+    $nodes = $app.SelectNodes("add[@key='$k']")
+    if (-not $nodes -or $nodes.Count -eq 0) {
+      $el = $doc.CreateElement('add')
+      $el.SetAttribute('key', $k)
+      $el.SetAttribute('value', $target)
+      [void]$app.AppendChild($el)
+      $changed++
+    } else {
+      $hit = $false
+      foreach ($nd in $nodes) { if ($nd.GetAttribute('value') -ne $target) { $nd.SetAttribute('value', $target); $hit = $true } }
+      if ($hit) { $changed++ }
+    }
+  }
+  if ($changed -eq 0) { Sub-Ok 'config LHM sudah lengkap'; return }
+  Sub ("config LHM: $changed kunci ditambal ...")
+  if (-not (Test-Path -LiteralPath $bakPath)) { try { Copy-Item -LiteralPath $cfgPath -Destination $bakPath -Force } catch {} }
+  try { Save-XmlAtomic $doc $cfgPath } catch { Sub-Warn '[!] config LHM tidak bisa ditulis - LHM jalan tanpa web server'; return }
+  Sub-Ok 'config LHM ditambal'
+}
+
 function Step-Lhm {
   $lhmExe = Join-Path $root 'LibreHardwareMonitor\LibreHardwareMonitor.exe'
-  if (Test-Path $lhmExe) { Step-Skip 3 'LibreHardwareMonitor' 'sudah ada'; return }
-  Step-Head 3 'LibreHardwareMonitor'
-  $done = $null
-  $local = Join-Path $root 'lhm.zip'
-  if (Test-Path $local) {
-    Sub 'lhm.zip lokal ada - mengekstrak ...'
-    try { Expand-Lhm $local; if (Test-Path $lhmExe) { $done = 'diekstrak dari lhm.zip' } } catch {}
+  if (Test-Path $lhmExe) {
+    Step-Skip 3 'LibreHardwareMonitor' 'sudah ada'
+  } else {
+    Step-Head 3 'LibreHardwareMonitor'
+    $done = $null
+    $local = Join-Path $root 'lhm.zip'
+    if (Test-Path $local) {
+      Sub 'lhm.zip lokal ada - mengekstrak ...'
+      try { Expand-Lhm $local; if (Test-Path $lhmExe) { $done = 'diekstrak dari lhm.zip' } } catch {}
+    }
+    if (-not $done) {
+      Sub 'mengunduh 6.6 MB dari GitHub ...'
+      $zip = Join-Path $env:TEMP 'miteru\lhm.zip'
+      try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        New-Item -ItemType Directory -Force -Path (Split-Path $zip) | Out-Null
+        Invoke-WebRequest -Uri 'https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/v0.9.6/LibreHardwareMonitor.zip' -OutFile $zip -UseBasicParsing
+        Expand-Lhm $zip
+        if (Test-Path $lhmExe) { $done = 'diunduh v0.9.6' }
+      } catch {}
+    }
+    if (-not $done) { Fail 'E3' }
+    Sub-Ok $done
   }
-  if (-not $done) {
-    Sub 'mengunduh 6.6 MB dari GitHub ...'
-    $zip = Join-Path $env:TEMP 'miteru\lhm.zip'
-    try {
-      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-      New-Item -ItemType Directory -Force -Path (Split-Path $zip) | Out-Null
-      Invoke-WebRequest -Uri 'https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/v0.9.6/LibreHardwareMonitor.zip' -OutFile $zip -UseBasicParsing
-      Expand-Lhm $zip
-      if (Test-Path $lhmExe) { $done = 'diunduh v0.9.6' }
-    } catch {}
-  }
-  if (-not $done) { Fail 'E3' }
-  Sub-Ok $done
+  Step-LhmConfig
 }
 
 function Step-Firewall {
@@ -251,23 +354,87 @@ function Step-Firewall {
   if ($ok) { Sub-Ok 'ditambahkan' } else { Sub-Warn '[!] Aturan firewall tidak ditambahkan - HP mungkin tidak bisa membuka.' 'Monitoring tetap jalan di laptop.' }
 }
 
+function Find-Rtss {
+  $cands = @('C:\Tools\MSI Afterbunner\RivaTuner Statistics Server\RTSS.exe')
+  $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+  $pf = $env:ProgramFiles
+  if ($pf86) { $cands += (Join-Path $pf86 'MSI Afterburner\RivaTuner Statistics Server\RTSS.exe') }
+  if ($pf) {
+    $cands += (Join-Path $pf 'MSI Afterburner\RivaTuner Statistics Server\RTSS.exe')
+    $cands += (Join-Path $pf 'RivaTuner Statistics Server\RTSS.exe')
+  }
+  foreach ($c in $cands) { if (Test-Path -LiteralPath $c) { return $c } }
+  $roots = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
+  foreach ($rk in $roots) {
+    $items = Get-ItemProperty -Path $rk -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'RivaTuner' }
+    foreach ($it in $items) {
+      $dirs = @()
+      if ($it.InstallLocation) { $dirs += $it.InstallLocation }
+      foreach ($s in @($it.DisplayIcon, $it.UninstallString)) {
+        if ($s) {
+          $s2 = ([string]$s).Trim('"')
+          if ($s2 -match '^(.+?\.exe)') { $s2 = $Matches[1] }
+          $d = Split-Path -Parent $s2
+          if ($d) { $dirs += $d }
+        }
+      }
+      foreach ($d in $dirs) {
+        if (-not (Test-Path -LiteralPath $d)) { continue }
+        $p = Join-Path $d 'RTSS.exe'
+        if (Test-Path -LiteralPath $p) { return $p }
+        $hit = Get-ChildItem -LiteralPath $d -Filter 'RTSS.exe' -Recurse -Depth 1 -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($hit) { return $hit.FullName }
+      }
+    }
+  }
+  return $null
+}
+function Step-Rtss {
+  if (Get-Process -Name 'RTSS' -ErrorAction SilentlyContinue) { Sub-Ok 'RTSS sudah jalan'; return }
+  $rtss = Find-Rtss
+  if (-not $rtss) {
+    Sub-Info 'RTSS tidak ditemukan - angka FPS tidak akan muncul.' 'Pasang MSI Afterburner + RivaTuner kalau mau FPS.'
+    return
+  }
+  $started = $true
+  try { Start-Process -FilePath $rtss -WorkingDirectory (Split-Path $rtss) | Out-Null } catch { $started = $false }
+  if ($started) { for ($i = 0; $i -lt 4; $i++) { Start-Sleep -Milliseconds 500; if (Get-Process -Name 'RTSS' -ErrorAction SilentlyContinue) { break } } }
+  if (Get-Process -Name 'RTSS' -ErrorAction SilentlyContinue) { Sub-Ok 'RTSS dijalankan' } else { Sub-Warn '[!] RTSS gagal dijalankan - angka FPS tidak akan muncul.' }
+}
+
 function Step-LhmStart {
-  if (Test-Port 8085) { Step-Skip 5 'LHM' 'sudah jalan (port 8085)'; return }
+  if (Test-Port 8085) { Step-Skip 5 'LHM' 'sudah jalan (port 8085)'; Step-Rtss; return }
   Step-Head 5 'LHM'
   $lhmExe = Join-Path $root 'LibreHardwareMonitor\LibreHardwareMonitor.exe'
+  if (Get-Process -Name 'LibreHardwareMonitor' -ErrorAction SilentlyContinue) {
+    Sub 'LHM jalan tapi port 8085 mati - menghentikan LHM dulu (UAC) ...'
+    Sub 'minta izin admin (UAC) - setujui dialog Windows ...'
+    $killed = $true
+    try {
+      $p = Start-Process -FilePath 'cmd.exe' -Verb RunAs -ArgumentList '/c', 'taskkill /IM LibreHardwareMonitor.exe /F' -WindowStyle Hidden -Wait -PassThru
+      if ($p -and $p.ExitCode -ne 0) { $killed = $false }
+    } catch { $killed = $false }
+    if (-not $killed) {
+      Sub-Warn '[!] LHM tidak jalan ulang (UAC ditolak) - suhu tidak akan muncul.' 'Jalankan Miteru lagi, lalu setujui dialog admin.'
+      Step-Rtss
+      return
+    }
+  }
   Sub 'minta izin admin (UAC) - setujui dialog Windows ...'
   Sub 'menjalankan LibreHardwareMonitor.exe ...'
   # LHM manifest = requireAdministrator -> wajib RunAs (UAC sekali), sama seperti run-monitor.bat
   $launched = $true
   try { Start-Process -FilePath $lhmExe -WorkingDirectory (Split-Path $lhmExe) -Verb RunAs | Out-Null } catch { $launched = $false }
   if (-not $launched) {
-    Sub-Warn '[!] LHM tidak dijalankan (UAC ditolak) - tidak ada angka suhu.' 'Jalankan Miteru lagi, lalu setujui dialog admin.'
+    Sub-Warn '[!] LHM tidak jalan ulang (UAC ditolak) - suhu tidak akan muncul.' 'Jalankan Miteru lagi, lalu setujui dialog admin.'
+    Step-Rtss
     return
   }
   Sub 'menunggu port 8085 (maks 20 dtk) ...'
   $ok = $false
   for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Seconds 1; if (Test-Port 8085) { $ok = $true; break } }
-  if ($ok) { Sub-Ok 'port 8085 siap' } else { Sub-Warn '[!] LHM belum membuka port 8085 setelah 20 dtk.' 'Dashboard akan mencoba lagi sendiri.' }
+  if ($ok) { Sub-Ok 'port 8085 siap' } else { Sub-Warn '[!] LHM tidak membuka port 8085 - suhu tidak akan muncul.' 'Jalankan Miteru lagi, setujui dialog admin; cek log LHM.' }
+  Step-Rtss
 }
 
 function Get-Health {
@@ -313,15 +480,17 @@ function Step-Server {
   }
   Sub-Ok 'http://127.0.0.1:8765'
   if ($h.lhm -ne $true) {
-    # LHM baru start butuh beberapa detik sebelum sampel pertama masuk -> beri jeda sebelum warning
-    for ($i = 0; $i -lt 5; $i++) {
+    # LHM sehat butuh ~8-10 dtk untuk sampel pertama (QA: lhm:true baru muncul di uptime_s 8)
+    # -> tunggu maks 15 dtk selama port 8085 masih LISTENING
+    for ($i = 0; $i -lt 15; $i++) {
       if (-not (Test-Port 8085)) { break }
       Start-Sleep -Seconds 1
       $h = Get-Health
       if ($h -and $h.lhm -eq $true) { break }
     }
   }
-  if (-not $h -or $h.lhm -ne $true) { Sub-Warn '[!] LHM belum mengirim data' }
+  # warning hanya kalau LHM memang tidak jalan (8085 mati); kalau 8085 listen tapi sampel belum masuk -> dashboard yang tandai basi
+  if ((-not $h -or $h.lhm -ne $true) -and -not (Test-Port 8085)) { Sub-Warn '[!] LHM belum mengirim data' }
 }
 
 function Get-Links {
