@@ -2,6 +2,8 @@
 
 Project: `C:\Ouput Shiro\Monitoring\Project` (git, HEAD `5d72250`) · `server.py` **tidak berubah** (B1 audit: 0 perubahan)
 SSOT: `docs/brief-installer-miteru.md` · Rencana: `docs/plan-installer.md` (revisi r1, D1–D18) · UI: `docs/ui-spec-installer.md` (359 baris)
+**Erratum launcher (27 Des 2026):** launcher di repo sekarang **`Miteru.exe`** (dari `miteru\Miteru.cs`, 193.024 B; argumen diteruskan ke `miteru\miteru.ps1`) — **`Miteru.bat` sudah tidak ada**. Semua penyebutan `Miteru.bat` di dokumen ini dibaca `Miteru.exe` (shortcut target `Miteru.exe`, QA pakai `Miteru.exe -NoPause`). Lihat juga erratum di `ui-spec-installer.md`.
+
 Dokumen ini kontrak fase 2 untuk `@kaze_frontend` (F1–F4) dan QA (Q1–Q5). Fakta di §0 diverifikasi langsung di mesin ini (27 Des 2026).
 
 **Keputusan bos (fase 2) — mengikat QA:**

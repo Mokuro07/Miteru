@@ -1,5 +1,7 @@
 # UI-SPEC-INSTALLER — console Miteru, menu, shortcut, README
 
+> **ERRATUM (31 Des):** launcher sekarang **`Miteru.exe`** (sumber `miteru\Miteru.cs`, argumen diteruskan ke `miteru\miteru.ps1`), bukan `Miteru.bat`. Semua penyebutan `Miteru.bat` di dok ini = `Miteru.exe`; target shortcut Desktop & README ikut `Miteru.exe`. Teks console/menu/lnk lainnya tidak berubah.
+
 Project: `C:\Ouput Shiro\Monitoring\Project` · Brief: `docs/brief-installer-miteru.md` · Plan: `docs/plan-installer.md` (D1–D18)
 Fase 2 · U1–U3 (Haru). Kontrak teknis: `docs/architecture-installer.md` (Kai).
 Dok ini mengatur **teks, tata letak, warna, dan urutan tampil** console + shortcut Desktop + README. Tidak ada logika baru di luar plan.
