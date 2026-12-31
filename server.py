@@ -31,6 +31,11 @@ from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+try:
+    import winreg
+except ImportError:          # non-Windows: RTSS dianggap tidak terpasang
+    winreg = None
+
 if os.name == "nt":
     k32 = ctypes.windll.kernel32
     k32.OpenFileMappingW.restype = ctypes.c_void_p
@@ -131,9 +136,11 @@ STATE = {
     "history": deque(maxlen=MAX_SAMPLES),
     "lhm_ok": False,
     "lhm_error": None,
+    "lhm_last_ok_ts": 0.0,   # epoch saat LHM terakhir sukses (buat lhm_age_s)
     "started": time.time(),
     "count": 0,
 }
+STALE_MAX_S = 15             # nilai LHM terakhir ditahan maks segini saat LHM gagal
 
 # Bus sampel untuk SSE: sampler menaikkan seq lalu notify_all(); handler SSE
 # menunggu di Condition ini (di luar STATE_LOCK supaya dua lock tidak saling kunci).
@@ -145,7 +152,7 @@ HISTORY_WARNED = {"write": False, "load": False}
 # --------------------------------------------------------------------------
 # Pembacaan LibreHardwareMonitor
 # --------------------------------------------------------------------------
-def fetch_lhm(url, timeout=4):
+def fetch_lhm(url, timeout=2):
     """Ambil data.json dari LHM. Mengembalikan (objek json, None) atau (None, pesan_error)."""
     try:
         req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
@@ -513,6 +520,68 @@ def nvidia_extra():
     return out
 
 
+RTSS_CANDIDATES = (
+    r"C:\Tools\MSI Afterbunner\RivaTuner Statistics Server\RTSS.exe",
+    os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                 r"MSI Afterburner\RivaTuner Statistics Server\RTSS.exe"),
+    os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 r"MSI Afterburner\RivaTuner Statistics Server\RTSS.exe"),
+    os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 r"RivaTuner Statistics Server\RTSS.exe"),
+)
+RTSS_CACHE = {"at": 0.0, "installed": False}
+
+
+def _rtss_in_registry():
+    """Cek uninstall registry (HKLM + WOW6432Node + HKCU) untuk RivaTuner."""
+    if winreg is None:
+        return False
+    subs = (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for sub in subs:
+            try:
+                with winreg.OpenKey(root, sub) as k:
+                    count = winreg.QueryInfoKey(k)[0]
+                    for i in range(count):
+                        try:
+                            with winreg.OpenKey(k, winreg.EnumKey(k, i)) as sk:
+                                try:
+                                    disp, _ = winreg.QueryValueEx(sk, "DisplayName")
+                                except OSError:
+                                    continue
+                                if not isinstance(disp, str) or "rivatuner" not in disp.lower():
+                                    continue
+                                for name in ("InstallLocation", "DisplayIcon", "UninstallString"):
+                                    try:
+                                        raw, _ = winreg.QueryValueEx(sk, name)
+                                    except OSError:
+                                        continue
+                                    p = str(raw or "").strip().strip('"').split(",")[0].strip('"')
+                                    if not p:
+                                        continue
+                                    cands = [p] if p.lower().endswith(".exe") else [os.path.join(p, "RTSS.exe")]
+                                    cands.append(os.path.join(os.path.dirname(p), "RTSS.exe"))
+                                    if any(c and os.path.isfile(c) for c in cands):
+                                        return True
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    return False
+
+
+def rtss_installed():
+    """True kalau RTSS terpasang (file kandidat atau registry). Cache 60 dtk."""
+    now = time.time()
+    if now - RTSS_CACHE["at"] < 60:
+        return RTSS_CACHE["installed"]
+    found = any(os.path.isfile(p) for p in RTSS_CANDIDATES) or _rtss_in_registry()
+    RTSS_CACHE["at"] = now
+    RTSS_CACHE["installed"] = found
+    return found
+
+
 def read_fps():
     """Baca data framerate dari RivaTuner Statistics Server (RTSS) atau MSI Afterburner.
 
@@ -529,12 +598,14 @@ def read_fps():
         "fps_avg": None,
         "fps_max": None,
         "rtss_running": False,
+        "rtss_installed": False,
         "msi_running": False,
         "status": "STANDBY",
         "band": "cool",
     }
     if os.name != "nt":
         return out
+    out["rtss_installed"] = rtss_installed()
 
     # 1. Coba baca RTSSSharedMemoryV2 (paling lengkap: nama exe game, frametime, live FPS)
     try:
@@ -642,13 +713,19 @@ def build_snapshot():
 
     lhm, err = fetch_lhm(CFG["lhm_url"])
     sensors = []
+    lhm_age = None
     if lhm is not None:
         sensors = flatten(lhm)
         snap["source"]["lhm"] = True
         snap["source"]["lhm_sensors"] = len(sensors)
+        snap["source"]["lhm_age_s"] = 0.0
+        STATE["lhm_last_ok_ts"] = time.time()
     else:
+        last = STATE["lhm_last_ok_ts"]
+        lhm_age = round(time.time() - last, 1) if last > 0 else None
         snap["source"]["lhm"] = False
         snap["source"]["lhm_error"] = err
+        snap["source"]["lhm_age_s"] = lhm_age
 
     thr = CFG["bands"]
 
@@ -985,6 +1062,11 @@ def build_snapshot():
         mem["percent_psutil"] = vm.percent
         mem["used_gb_psutil"] = round((vm.total - vm.available) / 1e9, 1)
         mem["avail_gb_psutil"] = round(vm.available / 1e9, 1)
+        # Kalau LHM mati, used/avail tetap terisi dari psutil (bukan "--").
+        if mem.get("used_gb") is None:
+            mem["used_gb"] = mem["used_gb_psutil"]
+        if mem.get("avail_gb") is None:
+            mem["avail_gb"] = mem["avail_gb_psutil"]
         mem["swap_total_gb"] = round(getattr(vm, "total", 0) and psutil.swap_memory().total / 1e9, 1)
         if mem["load"] is None:
             mem["load"] = vm.percent
@@ -1143,6 +1225,24 @@ def build_snapshot():
                 gpu["name"] = hw.get("Text")
     if psutil and not cpu.get("name"):
         cpu["name"] = None
+
+    # LHM gagal tapi baru saja sukses: tahan nilai sensor lama (maks STALE_MAX_S)
+    # supaya dashboard bisa menandai "data basi" alih-alih langsung "--".
+    if lhm is None and lhm_age is not None and lhm_age <= STALE_MAX_S:
+        with STATE_LOCK:
+            prev = STATE["latest"]
+        if prev:
+            fresh_load = cpu.get("load")
+            for k in ("cpu", "gpu", "storage", "alerts"):
+                if k in prev:
+                    snap[k] = dict(prev[k]) if isinstance(prev[k], dict) else prev[k]
+            if fresh_load is not None:
+                snap["cpu"]["load"] = fresh_load   # beban CPU tetap dari psutil
+            pm = prev.get("memory") or {}
+            for k in ("dimms", "slots", "dimm_temp_max", "dimm_temp_min", "band",
+                      "band_limits", "slot_spread", "slots_total", "slots_used"):
+                if k in pm:
+                    snap["memory"][k] = pm[k]
 
     return snap
 
@@ -1336,17 +1436,24 @@ def history_point(snap):
     c, g, st, m = snap["cpu"], snap["gpu"], snap["storage"], snap["memory"]
     slots = m.get("slots") or []
     fps_val = (snap.get("fps") or {}).get("fps")
+    # Saat LHM mati, field LHM di-null-kan supaya grafik tidak menggambar angka
+    # basi sebagai nyata (ld/bt/fps tetap nilai baru).
+    lhm_ok = (snap.get("source") or {}).get("lhm") is True
     return {
         "t": int(snap["ts"]),
-        "cpu": c.get("temp"), "gp": g.get("temp"), "ss": st.get("temp"),
-        "rm": m.get("dimm_temp_max"), "ld": c.get("load"),
-        "pw": c.get("power"), "gpw": g.get("power"),
+        "cpu": c.get("temp") if lhm_ok else None,
+        "gp": g.get("temp") if lhm_ok else None,
+        "ss": st.get("temp") if lhm_ok else None,
+        "rm": m.get("dimm_temp_max") if lhm_ok else None,
+        "ld": c.get("load"),
+        "pw": c.get("power") if lhm_ok else None,
+        "gpw": g.get("power") if lhm_ok else None,
         "bt": snap["battery"].get("level"),
         "fps": fps_val,
         # suhu tiap slot RAM terpisah, supaya grafik bisa menampilkan keduanya
-        "r1": slots[0].get("temp") if len(slots) > 0 else None,
-        "r2": slots[1].get("temp") if len(slots) > 1 else None,
-        "vrm": g.get("temp_mem"),
+        "r1": (slots[0].get("temp") if len(slots) > 0 else None) if lhm_ok else None,
+        "r2": (slots[1].get("temp") if len(slots) > 1 else None) if lhm_ok else None,
+        "vrm": g.get("temp_mem") if lhm_ok else None,
     }
 
 
